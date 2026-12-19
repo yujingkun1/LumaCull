@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "LumaCull", platforms: [.macOS(.v15)],
+    name: "LumaCull", platforms: [.macOS("15.0")],
     targets: [
         .executableTarget(name: "LumaCull"),
         .testTarget(name: "LumaCullTests", dependencies: ["LumaCull"])
