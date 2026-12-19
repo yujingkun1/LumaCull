@@ -107,8 +107,8 @@ struct RootView: View {
                     .buttonStyle(ActionStyle(fill:Color.white.opacity(0.07),ink:Palette.gold)).disabled(s.current == nil || s.active == .video && s.selection.count <= 1).help("预览风格与学习调色  E")
                 Button { s.show(.quick) } label: { Label("预设导出",systemImage:"square.stack.3d.up") }
                     .buttonStyle(ActionStyle(fill:Color.white.opacity(0.07))).help("用已保存的预设批量导出  ⇧⌘E")
-                Button { s.show(.export) } label: { Label("复制原片",systemImage:"square.and.arrow.up") }
-                    .buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base)).disabled(s.assets.isEmpty).help("⌘E")
+                Button { s.show(.export) } label: { Label("导出",systemImage:"square.and.arrow.up") }
+                    .buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base)).disabled(s.assets.isEmpty).help("复制原片或制作联系表  ⌘E")
                 Rule(vertical:true).frame(height:19)
                 Glyph("info.circle","素材信息  I",selected:s.inspector) { s.inspector.toggle(); s.update() }
             } else { Spacer() }

@@ -5,6 +5,9 @@ struct Sheets: View {
     @ObservedObject var s: Studio
     let which: Panel
     @ViewState private var exportMode = 0
+    @ViewState private var proofPreview = false
+    @ViewState private var sheetMode = false
+    @ViewState private var layout = ProofPageLayout()
     @ViewState private var clearConfirm = false
     @ViewState private var originalRecursive = false
     private var title: String {
@@ -13,7 +16,7 @@ struct Sheets: View {
         case .quick: "预设导出"
         case .shortcuts: "快捷键"
         case .settings: "偏好设置"
-        case .export: "复制原片"
+        case .export, .proofs: "导出"
         case .trash: "确认移入废纸篓"
         case .external: "外部模型评分"
         case .recovery: "恢复记录"
@@ -33,7 +36,7 @@ struct Sheets: View {
             case .color, .quick: EmptyView()
             case .shortcuts: shortcuts
             case .trash: trash
-            case .export: export
+            case .export, .proofs: export
             case .settings: settings
             case .people: people
             case .external: external
@@ -48,7 +51,7 @@ struct Sheets: View {
                 }.frame(maxHeight:280)
             }
         }.padding(24).frame(width:which == .shortcuts ? 610 : 530).background(Palette.side)
-            .onAppear { originalRecursive = s.recursive }
+            .onAppear { originalRecursive = s.recursive; sheetMode = which == .proofs }
             .onDisappear {
                 s.savePreferences()
                 if which == .settings, let root = s.root, originalRecursive != s.recursive, !s.blocked { s.open(root,preserve:true) }
@@ -68,7 +71,8 @@ struct Sheets: View {
             ("I","显示素材信息"),("F","全屏切换"),
             ("E","调色、参数与边框"),("⇧ ⌘ C","复制素材名到 Lightroom"),
             ("⌘ F","查找文件或相机"),("⌘ E","复制原片"),
-            ("⇧ ⌘ E","预设导出"),("⌘ S","在调色面板存为新预设")
+            ("⇧ ⌘ E","预设导出"),("⌘ S","在调色面板存为新预设"),
+            ("⇧ ⌘ P","预览与导出联系表")
         ]
         return VStack(alignment:.leading,spacing:14) {
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:12) {
@@ -119,13 +123,53 @@ struct Sheets: View {
         let selected = s.selected
         let picked = s.assets.filter { s.entries[$0.id]?.mark.flag == .pick }
         let filtered = s.matches.all.filter { s.entries[$0.id]?.mark.flag != .reject }
-        let chosen = [selected,picked,filtered][exportMode]
+        let lists = [selected,picked,filtered].map { list in
+            sheetMode ? list.filter { $0.kind == .photo && s.entries[$0.id]?.mark.flag != .reject } : list
+        }
+        let chosen = lists[exportMode]
         return VStack(alignment:.leading,spacing:17) {
-            Picker("复制范围",selection:$exportMode) {
-                Text("当前选中   ·   \(selected.count) 项").tag(0)
-                Text("整个目录已保留   ·   \(picked.count) 项").tag(1)
-                Text("当前筛选结果，排除待删   ·   \(filtered.count) 项").tag(2)
+            Picker("导出类型",selection:$sheetMode) {
+                Text("复制原片").tag(false)
+                Text("联系表 · A4").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
+            Picker("导出范围",selection:$exportMode) {
+                Text("当前选中   ·   \(lists[0].count) 项").tag(0)
+                Text("整个目录已保留   ·   \(lists[1].count) 项").tag(1)
+                Text("当前筛选结果，排除待删   ·   \(lists[2].count) 项").tag(2)
             }.pickerStyle(.radioGroup)
+            if sheetMode {
+                TextField("联系表标题，留空时使用「选片联系表」",text:$layout.heading).textFieldStyle(.roundedBorder)
+                HStack {
+                    Picker("每页",selection:$layout.columns) {
+                        Text("4 × 5  紧凑").tag(4)
+                        Text("3 × 4  大图").tag(3)
+                    }.frame(maxWidth:222)
+                    Spacer()
+                    Toggle("显示星级",isOn:$layout.showStars).toggleStyle(.checkbox)
+                }
+                Text("保留照片比例，附文件名与编号。只使用照片，跳过待删项。")
+                    .font(.caption).foregroundStyle(Palette.muted)
+                HStack {
+                    Text("A4   ·   300 dpi   ·   JPEG   ·   \(layout.count(chosen.count)) 页").mono()
+                    Spacer()
+                    Button("预览") { proofPreview = true }
+                        .buttonStyle(ActionStyle(fill:Palette.lifted)).disabled(chosen.isEmpty)
+                        .sheet(isPresented:$proofPreview) {
+                            ProofPreview(layout:layout,photos:chosen.map {
+                                ProofPageLayout.Cell(asset:$0,stars:s.entries[$0.id]?.mark.stars ?? 0)
+                            })
+                        }
+                    Button("导出联系表…") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = false; panel.canChooseDirectories = true
+                        panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
+                        panel.prompt = "保存联系表"
+                        if panel.runModal() == .OK, let folder = panel.url {
+                            s.makeSheets(layout,photos:chosen,folder:folder)
+                        }
+                    }.buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base)).disabled(chosen.isEmpty)
+                }
+            } else {
             Toggle("为有星级的 RAW 副本生成 XMP 评分文件",isOn:s.binding(\.includeXMP))
                 .help("方便 Lightroom Classic 读取星级。仅输出到目标文件夹。")
             Text("双格式原片会一起复制，保留子目录结构，遇到同名文件会跳过。")
@@ -140,6 +184,7 @@ struct Sheets: View {
                     s.dismiss()
                     DispatchQueue.main.asyncAfter(deadline:.now()+0.25) { s.openPanel(destination:true) }
                 }.buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base)).disabled(chosen.isEmpty)
+            }
             }
         }
     }
@@ -251,5 +296,44 @@ extension Studio {
             shelf(.all)
             toast("已清除全部分析结果，保留标记和星级")
         } catch { showErrors([error.localizedDescription]) }
+    }
+}
+
+private struct ProofPreview:View {
+    let layout:ProofPageLayout
+    let photos:[ProofPageLayout.Cell]
+    @Environment(\.dismiss) private var dismiss
+    @ViewState private var page = 0
+    @ViewState private var image:NSImage?
+    @ViewState private var error = ""
+    private var count:Int { layout.count(photos.count) }
+    var body:some View {
+        VStack(spacing:12) {
+            HStack {
+                Text("预览联系表").font(.headline)
+                Spacer()
+                Glyph("chevron.left","上一页") { page -= 1 }.disabled(page == 0)
+                Text("\(page+1) / \(count)").mono()
+                Glyph("chevron.right","下一页") { page += 1 }.disabled(page+1 >= count)
+                Spacer()
+                Glyph("xmark","关闭预览") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            ZStack {
+                Palette.base
+                if let image {
+                    Image(nsImage:image).resizable().scaledToFit()
+                } else if error.isEmpty { ProgressView().controlSize(.small) }
+            }
+            if !error.isEmpty { Text(error).foregroundStyle(Palette.red).font(.caption) }
+        }.padding(14).frame(width:510,height:min(760,(NSScreen.main?.visibleFrame.height ?? 890)-125))
+            .foregroundStyle(Palette.ink).background(Palette.side).task(id:page) {
+                image = nil; error = ""
+                do {
+                    let result = try await layout.raster(photos,page:page)
+                    try Task.checkCancellation()
+                    image = NSImage(data:result.jpeg)
+                    if !result.missing.isEmpty { error = "有 \(result.missing.count) 张照片无法预览，导出时将保留空位。" }
+                } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            }
     }
 }

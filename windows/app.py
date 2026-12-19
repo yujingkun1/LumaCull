@@ -1796,6 +1796,7 @@ class Window(QMainWindow):
             option.setEnabled(bool(rows))
             option.triggered.connect(lambda _=False, shots=rows: self.export(shots))
         menu.addSeparator()
+        menu.addAction("导出联系表…    Ctrl+Shift+P", self.contact_sheet)
         lightroom = menu.addAction("复制 Lightroom 文件名列表    Ctrl+Shift+C")
         lightroom.setEnabled(bool(self.selected))
         lightroom.triggered.connect(self.copy_stems)
@@ -1806,6 +1807,20 @@ class Window(QMainWindow):
         menu.setToolTipsVisible(True)
         xmp.toggled.connect(lambda checked: self.db.set("xmp", checked))
         menu.exec(self.export_button.mapToGlobal(QPoint(0, self.export_button.height())))
+
+    def contact_sheet(self):
+        if self.io or self.scanning or not self.shots:
+            return
+        try:
+            import contactsheet
+            from contact_ui import ContactDialog
+            scopes = contactsheet.scopes(self.shots, self.visible["photo"], self.selected, self.marks)
+            ratings = {k: stars for k, (_, stars) in self.marks.items()}
+            dialog = ContactDialog(self, scopes, ratings)
+            dialog.exec()
+            dialog.deleteLater()
+        except Exception as error:
+            self.warn(f"无法打开联系表，{error}")
 
     def copy_stems(self):
         names = list(dict.fromkeys(s.name for s in self.shots if s.id in self.selected))
@@ -2089,6 +2104,7 @@ class Window(QMainWindow):
                 ("Shift / Ctrl + 单击", "连续选择 / 逐个选择"), ("Ctrl + A", "选择当前筛选结果"),
                 ("Ctrl + Shift + C", "复制 Lightroom 文件名列表"),
                 ("Ctrl + Shift + E", "预设出片 · 在调色窗口按 Ctrl + S 保存预设"),
+                ("Ctrl + Shift + P", "导出 A4 照片联系表"),
                 ("C / Z", "并排对比 / 原始尺寸"), ("S / M", "幻灯播放 / 视频静音"),
                 ("F 或 F11 / Esc", "切换全屏 / 返回网格")]
         for key, description in keys:
@@ -2125,6 +2141,8 @@ class Window(QMainWindow):
                 self.copy_stems()
             elif key == Qt.Key.Key_E and modifiers & Qt.KeyboardModifier.ShiftModifier:
                 self.preset_export()
+            elif key == Qt.Key.Key_P and modifiers & Qt.KeyboardModifier.ShiftModifier:
+                self.contact_sheet()
             elif key == Qt.Key.Key_A and not self.viewing:
                 self.selected = set(self.pos)
                 self.update_current()
@@ -2297,6 +2315,19 @@ def smoke(app, window):
     check(len(list(jobs.glob("*.jpg"))) == 2 and all(file.exists() for file in pair.files), "preset JPEG batch")
     dialog.close()
     dialog.deleteLater()
+    import contactsheet
+    from contact_ui import ContactDialog
+    scopes = contactsheet.scopes(window.shots, photos, {s.id for s in photos + videos}, window.marks)
+    proof = ContactDialog(window, scopes, {pair.id: 4})
+    check(proof.shots == photos and proof.pages == 1, "photo-only contact sheet scope")
+    wait(lambda: not proof.sample.pixmap().isNull(), "sheet preview")
+    proof.start(jobs)
+    wait(lambda: not proof.running, "sheet export")
+    check(not proof.errors, f"contact sheet: {proof.errors}")
+    with Image.open(jobs / "LumaCull-Contact-001.jpg") as jpeg:
+        check(jpeg.size == contactsheet.A4 and jpeg.info.get("dpi") == (300, 300), "A4 print size")
+    proof.close()
+    proof.deleteLater()
     window.shelf("top")
     window.limit.setValue(1)
     check(len(window.pos) == 1, "top N")

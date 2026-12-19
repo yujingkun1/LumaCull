@@ -349,3 +349,34 @@ extension Studio {
         if !report.failures.isEmpty { showErrors(report.failures) }
     }
 }
+
+extension Studio {
+    func makeSheets(_ layout:ProofPageLayout, photos:[Asset], folder:URL) {
+        guard !blocked,!photos.isEmpty else { return }
+        let cells = photos.map { ProofPageLayout.Cell(asset:$0,stars:entries[$0.id]?.mark.stars ?? 0) }
+        let pages = layout.count(cells.count)
+        busy = FileWork(label:"导出联系表",total:pages)
+        panel = nil
+        update()
+        presetJob = Task { @MainActor in
+            var files = [URL](), failures = [String]()
+            for page in 0..<pages {
+                do {
+                    let output = try await layout.save(cells,page:page,folder:folder)
+                    files.append(output.url)
+                    failures += output.missing.map { $0 + " · 无法读取预览，已留空" }
+                    busy?.done = page+1
+                    update()
+                } catch {
+                    if !Task.isCancelled { failures.append(error.localizedDescription) }
+                    break
+                }
+            }
+            busy = nil; presetJob = nil; lastOutputs = files
+            let status = (Task.isCancelled ? "已停止 · " : "") + "联系表已导出 \(files.count) / \(pages) 页"
+            toast(status)
+            if !failures.isEmpty { showErrors([status] + failures) }
+            else if let first = files.first { NSWorkspace.shared.activateFileViewerSelecting([first]) }
+        }
+    }
+}

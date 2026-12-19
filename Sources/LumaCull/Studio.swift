@@ -3,7 +3,7 @@ import AppKit
 import Combine
 
 enum Panel: String, Identifiable {
-    case shortcuts, trash, export, external, settings, recovery, people, errors, color, quick
+    case shortcuts, trash, export, proofs, external, settings, recovery, people, errors, color, quick
     var id: String { rawValue }
 }
 

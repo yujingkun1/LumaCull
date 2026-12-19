@@ -92,6 +92,9 @@ final class LumaApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let quick = file.addItem(withTitle:"预设导出…",action:#selector(batch),keyEquivalent:"e")
         quick.target = self
         quick.keyEquivalentModifierMask = [.command,.shift]
+        let contact = file.addItem(withTitle:"导出联系表…",action:#selector(proofs),keyEquivalent:"p")
+        contact.target = self
+        contact.keyEquivalentModifierMask = [.command,.shift]
         let edit = build("编辑")
         for (name,action,key) in [("撤销","undo:","z"),("重做","redo:","Z"),("剪切","cut:","x"),("拷贝","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
             edit.addItem(withTitle:name,action:Selector(action),keyEquivalent:key)
@@ -110,6 +113,7 @@ final class LumaApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func settings() { if studio.panel == nil { studio.show(.settings) } }
     @objc func hotkeys() { if studio.panel == nil { studio.show(.shortcuts) } }
     @objc func recovery() { if studio.panel == nil { studio.show(.recovery) } }
+    @objc func proofs() { if studio.panel == nil, studio.root != nil { studio.show(.proofs) } }
     @objc func batch() { if studio.panel == nil, studio.root != nil { studio.show(.quick) } }
     @objc func export() { if studio.panel == nil, studio.root != nil { studio.show(.export) } }
 

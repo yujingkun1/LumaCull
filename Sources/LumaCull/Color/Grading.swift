@@ -92,6 +92,10 @@ enum Grading {
         return try await Writer.shared.save(asset, grade, strength, name, into, frame, fields, info, longEdge, quality)
     }
 
+    static func publishJPEG(_ data:Data, base:String, into folder:URL) async throws -> URL {
+        try await Writer.shared.sheet(data, base:base, folder:folder)
+    }
+
     // Build a small RGB lookup cube once per recipe. A single Core Image pass then covers
     // any image size. Both preview and export evaluate the exact same cube in encoded sRGB.
     private static let dimension = 33
@@ -240,6 +244,15 @@ enum Grading {
                 result.append(char)
             }
             return result.isEmpty ? fallback : result
+        }
+
+        func sheet(_ data:Data, base:String, folder:URL) throws -> URL {
+            guard folder.isFileURL else { throw GradeError("请选择本地文件夹。") }
+            let dir = open(folder.path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard dir >= 0 else { throw GradeError("无法写入联系表，请检查文件夹权限。") }
+            defer { close(dir) }
+            let name = try publish(data,base:clean(base,limit:180,fallback:"LumaCull"),in:dir)
+            return folder.appendingPathComponent(name)
         }
 
         private func publish(_ data: Data, base: String, in folder: Int32) throws -> String {

@@ -63,6 +63,10 @@
 
 内置 15 款原创近似风格与自然原色。每款都附带说明和灵感出处。可以从人像的日系柔光、街拍的浓彩正片、风景的海岸青蓝开始。灵感包括[富士胶片模拟](https://www.fujifilm-x.com/en-gb/learning-centre/get-to-grips-with-film-simulation-modes/)、[理光 GR 图像控制](https://www.ricoh-imaging.co.jp/english/support/qa/gr-3/index.html)、[尼康云创作者分享](https://www.nikon.co.uk/en_GB/learn-and-explore/magazine/gear/three-new-looks-from-our-nikon-imaging-cloud-creators)和 [Ritchie Roesch 的 Portra 400 v2](https://fujixweekly.com/2020/12/30/fujifilm-x100v-film-simulation-recipe-kodak-portra-400-v2/)。这些调色未使用厂商专有 LUT 或机内算法，效果与特定相机直出有差异。
 
+## 给客户或朋友选片
+
+按 **Shift + ⌘ P** 或 **Ctrl + Shift + P** 打开联系表。选择当前所选、全部保留或筛选结果，填写标题，每页可排 12 张大图或 20 张紧凑预览。可逐页预览、隐藏星级。导出为 A4 竖版 JPEG，每页 2480 × 3508 像素，300 dpi。照片保持原比例，注明文件名和编号。视频与待删照片跳过，预览失败会留空并提示。联系表展示选片预览，成片请使用预设导出。
+
 ## 进入 Lightroom
 
 - 用原片复制功能导出当前选择、已保留素材或筛选结果。保留同名双文件和子目录结构，有冲突时跳过。选择单独的目标文件夹可避免下次扫描重复导入。
