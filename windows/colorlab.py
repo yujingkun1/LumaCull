@@ -18,12 +18,13 @@ from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, QUrl, Sig
 from PySide6.QtGui import QColor, QColorSpace, QDesktopServices, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QLineEdit,
-    QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
-    QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget,
+    QHBoxLayout, QInputDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
+    QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget,
 )
 
 import engine
 import frames
+import presets
 import vision
 
 
@@ -218,14 +219,15 @@ def _source(shot: engine.Shot, side: int) -> Image.Image:
 
 
 def save(shot: engine.Shot, grade: dict, strength: float, name: str, into: Path,
-         frame: str = "none", fields: dict | None = None) -> Path:
+         frame: str = "none", fields: dict | None = None, long_edge: int = 0, quality: int = 94) -> Path:
     """Export a new JPEG only. Exclusive creation protects existing names and original media."""
+    presets.output_settings(long_edge, quality)
     folder = engine._root(Path(into))
     if frame != "none":
         name += "-" + frames.DESIGNS[frame]
     suffix = re.sub(r"[^\w-]+", "-", name).strip("-")[:32] or "拾光"
     stem = shot.files[0].stem[:120].rstrip(" .")
-    with _source(shot, 0) as photo:
+    with _source(shot, long_edge) as photo:
         rendered = render(photo, grade, strength)
     if frame != "none":
         # Read EXIF separately for every file when applying one style to a batch.
@@ -242,7 +244,7 @@ def save(shot: engine.Shot, grade: dict, strength: float, name: str, into: Path,
             stamp = os.fstat(stream.fileno())
             try:
                 with stream:
-                    rendered.save(stream, "JPEG", quality=94, subsampling=0, icc_profile=_SRGB_BYTES)
+                    rendered.save(stream, "JPEG", quality=quality, subsampling=0, icc_profile=_SRGB_BYTES)
                 return path
             except Exception:
                 if path.exists() and os.path.samestat(path.lstat(), stamp):
@@ -477,7 +479,7 @@ class _Worker(QObject):
                     self.ready.emit(key, version, result, None)
         self.pool.submit(run)
 
-    def export(self, shots, grade, strength, name, folder, frame="none", fields=None):
+    def export(self, shots, grade, strength, name, folder, frame="none", fields=None, long_edge=0, quality=94):
         self.stop.clear()
 
         def write():
@@ -486,7 +488,7 @@ class _Worker(QObject):
                 if self.stop.is_set():
                     break
                 try:
-                    saved.append(save(shot, grade, strength, name, folder, frame, fields))
+                    saved.append(save(shot, grade, strength, name, folder, frame, fields, long_edge, quality))
                 except Exception as exc:
                     failed.append(f"{shot.name} · {exc}")
                 self.progress.emit(index + 1, len(shots))
@@ -536,6 +538,8 @@ class ColorLab(QDialog):
         self.ai = analysis
         self.presets = {p["id"]: p for p in looks()}
         self.current = self.presets["neutral"]
+        self.library = presets.Library()
+        self.named = None
         self.grade = _params({})
         self.strength = 1.0
         self.photo = None
@@ -636,6 +640,28 @@ class ColorLab(QDialog):
         inner = QWidget()
         inner.setObjectName("sliders")
         box = _box(inner, margin=15, gap=7)
+        line = _row(box)
+        _button(line, "我的预设", self._browse, "small").setToolTip("应用、收藏、重命名或分享预设")
+        self.save_new = _button(line, "保存预设", self._save_new, "small")
+        self.save_new.setToolTip("保存调色、边框、文字和输出尺寸   Ctrl + S")
+        self.update_named = _button(line, "更新", self._update_named, "small")
+        self.update_named.hide()
+        output = _row(box)
+        _label(output, "长边", "muted")
+        self.edge = QComboBox()
+        self.edge.setAccessibleName("输出照片长边")
+        self.edge.setToolTip("添加边框前限制照片长边，不放大原图")
+        for edge, name in presets.EDGES.items():
+            self.edge.addItem(name, edge)
+        output.addWidget(self.edge, 1)
+        _label(output, "JPEG 品质", "muted")
+        self.quality = QSpinBox()
+        self.quality.setAccessibleName("JPEG 品质")
+        self.quality.setRange(60, 100)
+        self.quality.setValue(94)
+        self.quality.setFixedWidth(70)
+        output.addWidget(self.quality)
+        _label(box, "", "rule").setFixedHeight(1)
         self._field_editor(box)
         top = _row(box)
         self.heading = _label(top, "AI 推荐", "gold")
@@ -656,7 +682,7 @@ class ColorLab(QDialog):
         _label(box, "", "rule").setFixedHeight(1)
         heading = _row(box)
         self.name_label = _label(heading, "", "styleName", fill=True)
-        _button(heading, "重置参数", lambda: self._select(self.current["id"]), "small")
+        _button(heading, "重置参数", self._reset, "small")
         self.lesson = _label(box, "", "lesson", wrap=True)
         self.reference = _button(box, "", self._open_source, "ref")
         self.mix = _Adjustment("strength", "强度", 0, 100, "与原图混合，0% 完全使用原图。")
@@ -716,7 +742,10 @@ class ColorLab(QDialog):
             field = QLineEdit()
             field.setAccessibleName(title)
             field.setPlaceholderText(placeholder)
-            field.setMaxLength(90 if key == "caption" else 60)
+            # Qt counts UTF-16 code units. The portable format counts Unicode scalars.
+            limit = presets.TEXTS[key]
+            field.setMaxLength(2 * limit)
+            field.textChanged.connect(lambda text, box=field, n=limit: box.setText(text[:n]) if len(text) > n else None)
             field.textChanged.connect(self._frame_changed)
             line.addWidget(field, 1)
             self.texts[key] = field
@@ -739,7 +768,81 @@ class ColorLab(QDialog):
 
     def _fields(self):
         return {**{key: control.isChecked() for key, control in self.toggles.items()},
-                **{key: control.text().strip() for key, control in self.texts.items()}}
+                **{key: control.text() for key, control in self.texts.items()}}
+
+    def _snapshot(self, name):
+        return presets.create(name, self.grade, self.strength, self.frame_menu.currentData(),
+                              self._fields(), self.edge.currentData(), self.quality.value())
+
+    def _browse(self):
+        from preset_ui import PresetDialog
+        try:
+            dialog = PresetDialog(self, self.library, current=self.named)
+            if dialog.exec():
+                self._apply_named(dialog.chosen())
+            elif self.named:
+                # Renaming, starring or deleting must not reset unsaved slider edits.
+                current = next((p for p in dialog.items if p["id"] == self.named["id"]), None)
+                self._link(current)
+            dialog.deleteLater()
+        except Exception as exc:
+            QMessageBox.warning(self, "无法读取预设", str(exc))
+
+    def _save_new(self):
+        name, ok = QInputDialog.getText(self, "保存预设", "预设名称（最多 48 个字符）",
+                                        text=self.name_label.text())
+        if ok:
+            try:
+                self._apply_named(self.library.add([self._snapshot(name)])[0])
+                self.status.setText("已保存预设  ·  " + self.named["name"])
+            except Exception as exc:
+                QMessageBox.warning(self, "无法保存预设", str(exc))
+
+    def _update_named(self):
+        if not self.named:
+            return
+        if QMessageBox.question(self, "更新预设", "将当前调色、边框文字和输出设置写入已选预设？",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            new = self._snapshot(self.named["name"])
+            new["favorite"] = self.named["favorite"]
+            self._apply_named(self.library.update(self.named, **new))
+            self.status.setText("已更新预设  ·  " + self.named["name"])
+        except Exception as exc:
+            QMessageBox.warning(self, "无法更新预设", str(exc))
+
+    def _link(self, item):
+        self.named = item
+        self.update_named.setVisible(bool(item))
+        self.save_new.setText("另存为" if item else "保存预设")
+        name = item["name"] if item else "自定义"
+        self.name_label.setText(name)
+        self.name_label.setToolTip(name)
+
+    def _apply_named(self, item):
+        self._link(item)
+        for card in self.cards.values():
+            card.setChecked(False)
+        self.lesson.setText("已载入调色、边框与输出设置。改好后可更新预设或另存为新版本。")
+        self.reference.hide()
+        self.learning.setText("双击滑杆可恢复预设中的参数。")
+        self.edge.setCurrentIndex(self.edge.findData(item["longEdge"]))
+        self.quality.setValue(item["quality"])
+        for key, toggle in self.toggles.items():
+            toggle.setChecked(item["fields"][key])
+        for key, line in self.texts.items():
+            line.setText(item["fields"][key])
+        self.frame_menu.setCurrentIndex(self.frame_menu.findData(item["frame"]))
+        self._settings(item["grade"], item["strength"])
+        self.show_mode("after")
+
+    def _reset(self):
+        if self.named:
+            self._apply_named(self.named)
+        else:
+            self._select(self.current["id"])
 
     def _footer(self, root):
         self.progress = QProgressBar()
@@ -776,6 +879,7 @@ class ColorLab(QDialog):
         self.strip.horizontalScrollBar().setValue(0)
 
     def _select(self, key):
+        self._link(None)
         self.current = self.presets[key]
         if self.category.currentIndex() and self.category.currentText() != self.current["category"]:
             self.category.setCurrentIndex(0)
@@ -783,6 +887,7 @@ class ColorLab(QDialog):
             card.setChecked(identifier == key)
         self.strip.ensureWidgetVisible(self.cards[key], 8, 0)
         self.name_label.setText(self.current["name"])
+        self.name_label.setToolTip(self.current["name"])
         self.lesson.setText(self.current["lesson"])
         reference = "参考  ·  " + self.current["source"]
         self.reference.setText(self.reference.fontMetrics().elidedText(
@@ -801,10 +906,10 @@ class ColorLab(QDialog):
         self._settings(self.recommendation.suggestion)
         self.learning.setText("滑杆显示了这张照片的校正值。双击滑杆可恢复到建议值。")
 
-    def _settings(self, values):
-        self.strength = 1.
+    def _settings(self, values, strength=1.):
+        self.strength = strength
         self.grade = _params(values)
-        self.mix.set_value(100, initial=True)
+        self.mix.set_value(100 * strength, initial=True)
         for name, item in self.adjustments.items():
             item.set_value(self.grade[name], initial=True)
         self._changed()
@@ -885,7 +990,8 @@ class ColorLab(QDialog):
         self.progress.show()
         self._progress(0, len(shots))
         self.worker.export(shots, self.grade.copy(), self.strength, self.name_label.text(),
-                           self.destination, self.frame_menu.currentData(), self._fields())
+                           self.destination, self.frame_menu.currentData(), self._fields(),
+                           self.edge.currentData(), self.quality.value())
 
     def _stop(self):
         self.worker.stop.set()
@@ -992,6 +1098,11 @@ class ColorLab(QDialog):
         return super().eventFilter(target, event)
 
     def keyPressEvent(self, event):
+        if (event.key() == Qt.Key.Key_S and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                and self.photo is not None and not self.exporting):
+            if not event.isAutoRepeat():
+                self._save_new()
+            return
         if not self._hold(event, True):
             super().keyPressEvent(event)
 

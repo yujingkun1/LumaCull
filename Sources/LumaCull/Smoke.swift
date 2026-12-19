@@ -55,6 +55,10 @@ func runUISmoke(_ s: Studio, window: NSWindow, path: String) {
             await snap("color"); s.dismiss()
             try? await Task.sleep(for:.milliseconds(450))
         }
+        s.show(.quick)
+        await snap("quick")
+        s.dismiss()
+        try? await Task.sleep(for:.milliseconds(450))
         window.setContentSize(.init(width:1030,height:655))
         s.inspector = true; s.update(); await snap("narrow")
         print("UI smoke: \(s.assets.count) assets, \(s.tally.pairs) pairs, \(s.tally.analyzed) AI, \(s.groups.count) similar, \(s.people.count) people")

@@ -1,29 +1,61 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>app.lumacull.desktop</string>
-    <key>CFBundleName</key><string>LumaCull</string>
-    <key>CFBundleDisplayName</key><string>拾光 LumaCull</string>
-    <key>CFBundleExecutable</key><string>LumaCull</string>
-    <key>CFBundleIconFile</key><string>LumaCull.icns</string>
-    <key>CFBundleVersion</key><string>100</string>
-    <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
-    <key>CFBundleLocalizations</key><array><string>zh_CN</string><string>zh-Hans</string></array>
-    <key>LSMinimumSystemVersion</key><string>15.0</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>NSHumanReadableCopyright</key><string>LumaCull · 拾光 2026</string>
-    <key>NSRemovableVolumesUsageDescription</key><string>浏览你选择的存储卡或外置硬盘中的照片和视频。</string>
-    <key>NSNetworkVolumesUsageDescription</key><string>浏览你选择的共享文件夹中的素材。</string>
-    <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-    <key>CFBundleDocumentTypes</key><array>
-        <dict>
-            <key>CFBundleTypeName</key><string>拍摄文件夹</string>
-            <key>CFBundleTypeRole</key><string>Viewer</string>
-            <key>LSHandlerRank</key><string>Alternate</string>
-            <key>LSItemContentTypes</key><array><string>public.folder</string></array>
-        </dict>
-    </array>
-</dict></plist>
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>拾光 LumaCull</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>拍摄文件夹</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.folder</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key>
+	<string>LumaCull</string>
+	<key>CFBundleIconFile</key>
+	<string>LumaCull.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.lumacull.desktop</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh_CN</string>
+		<string>zh-Hans</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>LumaCull</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>110</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>LumaCull · 拾光 2026</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>浏览你选择的共享文件夹中的素材。</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>浏览你选择的存储卡或外置硬盘中的照片和视频。</string>
+</dict>
+</plist>

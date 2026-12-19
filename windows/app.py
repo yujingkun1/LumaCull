@@ -791,6 +791,8 @@ class Window(QMainWindow):
         self.subfolders.toggled.connect(self.change_recursive)
         header.addWidget(self.subfolders)
         self.folder = label(header, "尚未打开文件夹", "sub", 1)
+        self.preset_button = button(header, "预设出片", self.preset_export,
+                                    tip="调色预设库与批量 JPEG 导出   Ctrl + Shift + E\n也可拖入预设 JSON 文件")
         self.export_button = button(header, "导出副本", self.export_menu)
         self.review_button = button(header, "复核待删", self.review, "bad")
         button(header, "快捷键", self.help, "flat", "帮助   F1")
@@ -997,7 +999,17 @@ class Window(QMainWindow):
         urls = event.mimeData().urls()
         if urls and urls[0].isLocalFile():
             entry = Path(urls[0].toLocalFile())
-            self.open(entry if entry.is_dir() else entry.parent)
+            if entry.is_file() and entry.suffix.lower() == ".json":
+                try:
+                    import presets
+                    from preset_ui import import_file
+                    added = import_file(self, presets.Library(), entry)
+                    if added:
+                        self.notify(f"已导入 {len(added)} 个预设  ·  点击「预设出片」使用")
+                except Exception as exc:
+                    self.warn(f"无法导入预设，{exc}")
+            else:
+                self.open(entry if entry.is_dir() else entry.parent)
             event.acceptProposedAction()
 
     def open(self, directory):
@@ -1362,6 +1374,7 @@ class Window(QMainWindow):
         self.open_button.setEnabled(not busy)
         self.rescan.setEnabled(loaded and not busy)
         self.subfolders.setEnabled(not busy)
+        self.preset_button.setEnabled(not busy)
         self.export_button.setEnabled(loaded and not busy and bool(self.shots))
         self.undo_button.setEnabled(bool(self.undo))
         self.manage.setEnabled(not busy)
@@ -1500,6 +1513,7 @@ class Window(QMainWindow):
         self.load_current()
         self.ensure_current()
         self.update_current()
+        self.setFocus()
 
     def cancel_image(self):
         self.large_request = None
@@ -1521,6 +1535,8 @@ class Window(QMainWindow):
         self.workspace.setCurrentIndex(1 if self.root is not None else 0)
         self.ensure_current()
         self.update_current()
+        # Closing a native video surface can otherwise send the next marking key to Search.
+        self.setFocus()
 
     def load_current(self):
         self.cancel_image()
@@ -2028,6 +2044,24 @@ class Window(QMainWindow):
         button(box, "完成", dialog.accept)
         dialog.exec()
 
+    def preset_scopes(self):
+        selected = [s for s in self.shots if s.kind == "photo" and s.id in self.selected
+                    and self.marks.get(s.id, (0, 0))[0] != -1]
+        picks = [s for s in self.shots if s.kind == "photo" and self.marks.get(s.id, (0, 0))[0] == 1]
+        return [("当前选择", selected), ("全部已保留", picks)]
+
+    def preset_export(self):
+        if self.io or self.scanning:
+            return
+        try:
+            import presets
+            from preset_ui import PresetDialog
+            dialog = PresetDialog(self, presets.Library(), scopes=self.preset_scopes(), preferences=self.db)
+            dialog.exec()
+            dialog.deleteLater()
+        except Exception as exc:
+            self.warn(f"无法打开预设库，{exc}")
+
     def color_lab(self):
         shot = self.items.get(self.current)
         if not shot or shot.kind != "photo" or self.io or self.scanning:
@@ -2054,6 +2088,7 @@ class Window(QMainWindow):
                 ("1 – 5 / 0", "星级 / 清除星级"), ("Ctrl + Z", "撤销标记或星级"), ("E", "打开照片调色面板"),
                 ("Shift / Ctrl + 单击", "连续选择 / 逐个选择"), ("Ctrl + A", "选择当前筛选结果"),
                 ("Ctrl + Shift + C", "复制 Lightroom 文件名列表"),
+                ("Ctrl + Shift + E", "预设出片 · 在调色窗口按 Ctrl + S 保存预设"),
                 ("C / Z", "并排对比 / 原始尺寸"), ("S / M", "幻灯播放 / 视频静音"),
                 ("F 或 F11 / Esc", "切换全屏 / 返回网格")]
         for key, description in keys:
@@ -2088,6 +2123,8 @@ class Window(QMainWindow):
                 self.undo_mark()
             elif key == Qt.Key.Key_C and modifiers & Qt.KeyboardModifier.ShiftModifier:
                 self.copy_stems()
+            elif key == Qt.Key.Key_E and modifiers & Qt.KeyboardModifier.ShiftModifier:
+                self.preset_export()
             elif key == Qt.Key.Key_A and not self.viewing:
                 self.selected = set(self.pos)
                 self.update_current()
@@ -2221,6 +2258,7 @@ def smoke(app, window):
     window.step(-1)
     window.mark(-1)
     window.review()
+    check(not window.preset_scopes()[0][1], "rejects excluded from preset batch")
     check(list(window.pos) == [pair.id] and all(p.exists() for p in pair.files), "review must not change files")
     window.undo_mark()
     check(not window.pos, "undo")
@@ -2238,6 +2276,27 @@ def smoke(app, window):
                            fields={"caption": "拾光", "location": "上海", "author": "Test"})
     check(framed.height > 240 and framed.width == 360, "frame compositor")
     check(colorlab.render(Image.fromarray(pixels), guide.suggestion).size == (360, 240), "color preview")
+    import presets as preset_io
+    from preset_ui import PresetDialog
+    library = preset_io.Library()
+    check(library.path.parent == HOME and not library.items(), "isolated preset library")
+    options = {**dict.fromkeys(preset_io.FLAGS, True), "location": "上海", "author": "Test", "caption": "拾光"}
+    named = preset_io.create("电影", presets[1]["params"], .77, "signature", options, 1080, 88)
+    saved, = library.add([named])
+    share = base / "preset.json"
+    preset_io.write(share, [saved])
+    copy, = library.add(preset_io.read(share))
+    check(copy["id"] != saved["id"] and copy["name"] == "电影 (2)" and not copy["fields"]["author"]
+          and saved["fields"]["author"] == "Test", "private preset transfer")
+    dialog = PresetDialog(window, library, current=saved, scopes=window.preset_scopes(), preferences=window.db)
+    check(dialog.chosen() == saved, "preset picker")
+    jobs = base / "成片"
+    jobs.mkdir()
+    dialog.start_export(photos, jobs)
+    wait(lambda: dialog.worker is None, "preset export")
+    check(len(list(jobs.glob("*.jpg"))) == 2 and all(file.exists() for file in pair.files), "preset JPEG batch")
+    dialog.close()
+    dialog.deleteLater()
     window.shelf("top")
     window.limit.setValue(1)
     check(len(window.pos) == 1, "top N")

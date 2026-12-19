@@ -15,7 +15,7 @@ struct Grade: Codable, Sendable, Equatable {
     var fade = 0.0
     var split = 0.0
 
-    fileprivate var bounded: Grade {
+    var bounded: Grade {
         func bound(_ n: Double, _ lo: Double = -100, _ hi: Double = 100) -> Double {
             n.isFinite ? min(hi, max(lo, n)) : 0
         }
@@ -86,9 +86,10 @@ enum Grading {
     }
 
     static func save(_ asset: Asset, grade: Grade, strength: Double, name: String, into: URL,
-                     frame: FrameDesign = .none, fields: FrameFields = FrameFields()) async throws -> URL {
+                     frame: FrameDesign = .none, fields: FrameFields = FrameFields(),
+                     longEdge: Int = 0, quality: Int = 94) async throws -> URL {
         let info = frame == .none ? MediaInfo() : await Preview.info(asset)
-        return try await Writer.shared.save(asset, grade, strength, name, into, frame, fields, info)
+        return try await Writer.shared.save(asset, grade, strength, name, into, frame, fields, info, longEdge, quality)
     }
 
     // Build a small RGB lookup cube once per recipe. A single Core Image pass then covers
@@ -152,7 +153,8 @@ enum Grading {
         static let shared = Writer()
 
         func save(_ asset: Asset, _ grade: Grade, _ strength: Double, _ name: String, _ folder: URL,
-                  _ frame: FrameDesign, _ fields: FrameFields, _ info: MediaInfo) throws -> URL {
+                  _ frame: FrameDesign, _ fields: FrameFields, _ info: MediaInfo,
+                  _ longEdge: Int, _ jpegQuality: Int) throws -> URL {
             try Task.checkCancellation()
             return try autoreleasepool {
                 guard asset.kind == .photo, let file = asset.files.first else {
@@ -162,7 +164,18 @@ enum Grading {
                 let dir = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard dir >= 0 else { throw GradeError("无法打开导出文件夹，请检查权限。") }
                 defer { close(dir) }
-                let source = try original(file, raw: asset.rawURL == file.url)
+                var source = try original(file, raw: asset.rawURL == file.url)
+                if longEdge > 0 {
+                    let extent = source.extent
+                    let scale = CGFloat(longEdge) / max(extent.width,extent.height)
+                    if scale < 1 {
+                        let size = CGRect(x:0, y:0, width:max(1,(extent.width*scale).rounded()),
+                                          height:max(1,(extent.height*scale).rounded()))
+                        let upright = source.transformed(by:.init(translationX:-extent.minX,y:-extent.minY))
+                        source = upright.clampedToExtent().applyingFilter("CILanczosScaleTransform",
+                                parameters:[kCIInputScaleKey:scale,kCIInputAspectRatioKey:1]).cropped(to:size)
+                    }
+                }
                 try Task.checkCancellation()
                 var image = try filtered(source, grade, strength)
                 if frame != .none {
@@ -173,7 +186,7 @@ enum Grading {
                     image = CIImage(cgImage: mounted)
                 }
                 let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-                guard let data = context.jpegRepresentation(of: image, colorSpace: space, options: [quality: 0.94]) else {
+                guard let data = context.jpegRepresentation(of: image, colorSpace: space, options: [quality: Double(min(100, max(60, jpegQuality))) / 100]) else {
                     throw GradeError("无法编码 JPEG，请检查图片格式和可用内存。")
                 }
                 try Task.checkCancellation()

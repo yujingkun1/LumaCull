@@ -47,7 +47,8 @@ struct RootView: View {
             Group {
                 if panel == .color, let hero = s.colorSelection.first {
                     ColorDesk(s:s, asset:hero, selection:s.colorSelection)
-                } else { Sheets(s:s,which:panel) }
+                } else if panel == .quick { QuickExport(s:s) }
+                else { Sheets(s:s,which:panel) }
             }.preferredColorScheme(.dark).tint(Palette.gold)
         }
     }
@@ -59,6 +60,9 @@ struct RootView: View {
                     Text(op.label).font(.headline)
                     ProgressView(value:Double(op.done),total:Double(max(1,op.total)))
                     Text("\(op.done) / \(op.total)").mono()
+                    if let job = s.presetJob {
+                        Button("停止后续导出") { job.cancel() }.buttonStyle(ActionStyle(fill:Palette.lifted))
+                    }
                 } else {
                     ProgressView().controlSize(.small)
                     Text("已发现 \(s.scanCount) 个文件").font(.headline)
@@ -89,7 +93,7 @@ struct RootView: View {
                         Text(folder.lastPathComponent).font(.system(size:13,weight:.semibold)).lineLimit(1).truncationMode(.middle)
                         Image(systemName:"chevron.down").font(.system(size:10))
                     }.contentShape(Rectangle())
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal:false,vertical:true).frame(maxWidth:255,alignment:.leading).help(folder.path)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal:false,vertical:true).frame(maxWidth:190,alignment:.leading).help(folder.path)
                 Spacer(minLength:0)
                 if s.indexing {
                     Text("读取拍摄信息  \(s.tally.info) / \(s.assets.count)").font(.caption).foregroundStyle(Palette.muted).lineLimit(1)
@@ -101,6 +105,8 @@ struct RootView: View {
                     .buttonStyle(ActionStyle(fill:Color.white.opacity(0.065))).help("⌘O")
                 Button { s.openColor() } label: { Label("调色与边框",systemImage:"camera.filters") }
                     .buttonStyle(ActionStyle(fill:Color.white.opacity(0.07),ink:Palette.gold)).disabled(s.current == nil || s.active == .video && s.selection.count <= 1).help("预览风格与学习调色  E")
+                Button { s.show(.quick) } label: { Label("预设导出",systemImage:"square.stack.3d.up") }
+                    .buttonStyle(ActionStyle(fill:Color.white.opacity(0.07))).help("用已保存的预设批量导出  ⇧⌘E")
                 Button { s.show(.export) } label: { Label("复制原片",systemImage:"square.and.arrow.up") }
                     .buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base)).disabled(s.assets.isEmpty).help("⌘E")
                 Rule(vertical:true).frame(height:19)

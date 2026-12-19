@@ -19,6 +19,11 @@ struct ColorDesk: View {
     @ViewState private var frame = FrameDesign.none
     @ViewState private var fields = FrameFields()
     @ViewState private var fieldPopover = false
+    @ViewState private var longEdge = 0
+    @ViewState private var jpegLevel = 94
+    @ViewState private var shelf = false
+    @ViewState private var naming = false
+    @ViewState private var named:Preset?
     @ViewState private var message = ""
     @ViewState private var saving = false
     @ViewState private var saveTask: Task<Void,Never>?
@@ -27,6 +32,7 @@ struct ColorDesk: View {
     @ViewState private var failures: [String] = []
     private var chosen: Look? { looks.first { $0.id == activeID } }
     private var name: String {
+        if let p = named, p.grade == grade, p.strength == strength, p.design == frame, p.fields == fields { return p.name }
         if activeID == "auto" { return "智能校正" }
         if activeID == "custom" || activeID == "neutral" && grade != Grade() { return "自定调色" }
         return chosen?.name ?? "自然原色"
@@ -89,6 +95,23 @@ struct ColorDesk: View {
                 }
             }.padding(10)
     }
+    private var snapshot:Preset {
+        Preset(name:String(name.prefix(48)),grade:grade,strength:strength,frame:frame.code,fields:fields,longEdge:longEdge,quality:jpegLevel)
+    }
+    private func applyPreset(_ p:Preset) {
+        named = p
+        activeID = "custom"
+        grade = p.grade
+        strength = p.strength
+        frame = p.design
+        fields = p.fields
+        longEdge = p.longEdge
+        jpegLevel = p.quality
+        mode = 0
+        message = "已套用「" + p.name + "」"
+        shelf = false
+        render()
+    }
     private var top: some View {
         HStack(spacing:12) {
             Glyph("xmark","关闭  Esc") { s.dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
@@ -99,12 +122,21 @@ struct ColorDesk: View {
                 Text("效果").tag(0); Text("原图").tag(1); Text("并排对比").tag(2)
             }.pickerStyle(.segmented).labelsHidden().frame(width:212)
             Spacer()
-            Button("重置") { apply("neutral"); frame = .none; fields = FrameFields(); strength = 1; mode = 0 }
+            Button { naming = false; shelf = true } label: { Label("我的预设",systemImage:"square.stack.3d.up") }
+                .buttonStyle(ActionStyle(fill:Palette.lifted)).disabled(saving)
+            Button("存为预设") { naming = true; shelf = true }
+                .buttonStyle(ActionStyle(fill:Palette.gold.opacity(0.14),ink:Palette.gold)).keyboardShortcut("s",modifiers:.command)
+                .disabled(saving)
+            Button("重置") { apply("neutral"); frame = .none; fields = FrameFields(); strength = 1; mode = 0; longEdge = 0; jpegLevel = 94; message = "" }
                 .buttonStyle(ActionStyle(fill:Palette.lifted))
             if Preferences.store.data(forKey:"lastLook") != nil {
                 Button("上次参数") { reloadPrevious() }.buttonStyle(ActionStyle(ink:Palette.gold))
             }
-        }.padding(.horizontal,14).frame(height:49)
+        }.padding(.horizontal,14).frame(height:49).disabled(saving)
+        .sheet(isPresented:$shelf) {
+            PresetShelf(library:s.presets,draft:snapshot,apply:applyPreset,saveOnOpen:naming)
+                .padding(18).frame(width:450).background(Palette.side)
+        }
     }
     private var styles: some View {
         VStack(alignment:.leading,spacing:7) {
@@ -170,6 +202,23 @@ struct ColorDesk: View {
                     Text([info.camera,info.exposure].compactMap{$0}.joined(separator:"  ·  ").nonEmpty ?? "无可用相机参数，采用简洁版式。")
                         .font(.system(size:11)).foregroundStyle(Palette.muted).lineLimit(3)
                 }
+                DisclosureGroup {
+                    HStack {
+                        Text("照片长边")
+                        Spacer()
+                        Picker("长边",selection:$longEdge) {
+                            ForEach(Preset.sizes,id:\.self) { n in Text(n == 0 ? "原尺寸" : "\(n) px").tag(n) }
+                        }.labelsHidden().frame(width:122)
+                    }
+                    HStack {
+                        Text("JPEG 质量")
+                        Slider(value:Binding(get:{Double(jpegLevel)},set:{jpegLevel=Int($0.rounded())}),in:60...100,step:1).controlSize(.small)
+                        Text("\(jpegLevel)%").mono().frame(width:36)
+                    }
+                    Text("只缩小照片，添加边框后画布会略大。").font(.caption).foregroundStyle(Palette.muted)
+                } label: {
+                    Text("导出规格   ·   " + snapshot.sizeLabel + "   ·   \(jpegLevel)%").font(.system(size:12,weight:.medium))
+                }.font(.system(size:12))
                 Rule()
                 HStack {
                     Image(systemName:"sparkles").foregroundStyle(Palette.gold)
@@ -292,7 +341,7 @@ struct ColorDesk: View {
 
     private func apply(_ id:String) {
         guard let style = looks.first(where: { $0.id == id }) else { return }
-        activeID = id
+        named = nil; activeID = id
         grade = style.params
         mode = 0
         if strength == 0 { strength = 1 }
@@ -346,7 +395,7 @@ struct ColorDesk: View {
     }
     private func reloadPrevious() {
         guard let data = Preferences.store.data(forKey:"lastLook"), let p = try? JSONDecoder().decode(Previous.self,from:data) else { return }
-        grade = p.grade; strength = p.amount; activeID = "custom"; frame = FrameDesign(rawValue:p.frame) ?? .none; fields = p.fields; mode = 0
+        named = nil; grade = p.grade; strength = p.amount; activeID = "custom"; frame = FrameDesign(rawValue:p.frame) ?? .none; fields = p.fields; mode = 0
     }
     private func export(_ assets:[Asset]) {
         let panel = NSOpenPanel()
@@ -354,15 +403,16 @@ struct ColorDesk: View {
         panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
         panel.prompt = "导出 JPEG 副本"
         guard panel.runModal() == .OK, let folder = panel.url else { return }
-        let recipe = grade, amount = strength, design = frame, configuration = fields
-        let suffix = name + (design == .none ? "" : " - " + design.rawValue)
+        var target = snapshot
+        if frame != .none && named == nil { target.name += " - " + frame.rawValue }
+        let recipe = target
         saving = true; outputs = []; failures = []
         saveTask = Task { @MainActor in
             for (i,item) in assets.enumerated() {
                 if Task.isCancelled { break }
                 message = "正在导出  \(i+1) / \(assets.count)"
                 do {
-                    let result = try await Grading.save(item,grade:recipe,strength:amount,name:suffix,into:folder,frame:design,fields:configuration)
+                    let result = try await recipe.export(item,to:folder)
                     outputs.append(result)
                 } catch { if !Task.isCancelled { failures.append(item.name + " · " + error.localizedDescription) } }
             }

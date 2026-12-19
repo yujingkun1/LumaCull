@@ -3,7 +3,7 @@ import AppKit
 import Combine
 
 enum Panel: String, Identifiable {
-    case shortcuts, trash, export, external, settings, recovery, people, errors, color
+    case shortcuts, trash, export, external, settings, recovery, people, errors, color, quick
     var id: String { rawValue }
 }
 
@@ -91,6 +91,9 @@ final class Studio: @preconcurrency ObservableObject {
     var speed = 1.0
     var slideShow = false
     var slideTask: Task<Void,Never>?
+    let presets = PresetLibrary()
+    var presetJob: Task<Void,Never>?
+    var lastOutputs: [URL] = []
     var colorSelection: [Asset] = []
     var panel: Panel?
     var notice: AlertLine?

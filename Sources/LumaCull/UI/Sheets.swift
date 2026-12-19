@@ -9,7 +9,8 @@ struct Sheets: View {
     @ViewState private var originalRecursive = false
     private var title: String {
         switch which {
-        case .color: "轻调色"
+        case .color: "调色与边框"
+        case .quick: "预设导出"
         case .shortcuts: "快捷键"
         case .settings: "偏好设置"
         case .export: "复制原片"
@@ -29,7 +30,7 @@ struct Sheets: View {
             }
             Rule()
             switch which {
-            case .color: EmptyView()
+            case .color, .quick: EmptyView()
             case .shortcuts: shortcuts
             case .trash: trash
             case .export: export
@@ -66,7 +67,8 @@ struct Sheets: View {
             ("S","开始或暂停幻灯播放"),("M","视频静音开关"),
             ("I","显示素材信息"),("F","全屏切换"),
             ("E","调色、参数与边框"),("⇧ ⌘ C","复制素材名到 Lightroom"),
-            ("⌘ F","查找文件或相机"),("⌘ E","复制原片")
+            ("⌘ F","查找文件或相机"),("⌘ E","复制原片"),
+            ("⇧ ⌘ E","预设导出"),("⌘ S","在调色面板存为新预设")
         ]
         return VStack(alignment:.leading,spacing:14) {
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:12) {

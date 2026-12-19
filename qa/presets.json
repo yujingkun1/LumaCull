@@ -1,0 +1,39 @@
+{
+  "format": "LumaCullPresets",
+  "version": 1,
+  "presets": [
+    {
+      "id": "52F1C19B-E295-4192-8F86-290F20AFEC8C",
+      "name": "日系柔光 · 简签",
+      "favorite": true,
+      "grade": {
+        "ev": 0.2,
+        "contrast": -12,
+        "saturation": 6,
+        "warmth": 5,
+        "tint": 3,
+        "shadows": 13,
+        "highlights": -15,
+        "fade": 4,
+        "split": 5
+      },
+      "strength": 0.72,
+      "frame": "signature",
+      "fields": {
+        "brand": true,
+        "camera": true,
+        "lens": false,
+        "focal": true,
+        "aperture": true,
+        "shutter": false,
+        "iso": true,
+        "date": false,
+        "location": "",
+        "author": "",
+        "caption": ""
+      },
+      "longEdge": 2560,
+      "quality": 92
+    }
+  ]
+}
