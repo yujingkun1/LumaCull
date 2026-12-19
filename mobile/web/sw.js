@@ -1,4 +1,4 @@
-const VERSION = 'lumacull-web-1.3.0-1';
+const VERSION = 'lumacull-web-1.3.0-2';
 const assets = ['./', './index.html', './app.css', './app.js', './media.js', './render.js', './looks.js',
   './platform.js', './vendor/exifr.js', './vendor/fflate.js', './app.webmanifest',
   './icon-192.png', './icon-512.png', './apple-touch-icon.png'];

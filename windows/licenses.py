@@ -6,7 +6,7 @@ from shutil import copyfile
 target = Path("licenses")
 target.mkdir(exist_ok=True)
 packages = ["PySide6", "PySide6-Essentials", "PySide6-Addons", "shiboken6", "numpy", "rawpy",
-            "pillow-heif", "pillow", "opencv-python-headless", "pywin32", "pyinstaller"]
+            "pillow-heif", "pillow", "opencv-python-headless", "pywin32", "pyinstaller", "qrcode", "colorama"]
 for name in packages:
     dist = metadata.distribution(name)
     folder = target / name
@@ -17,3 +17,8 @@ for name in packages:
             source = Path(dist.locate_file(entry))
             if source.is_file():
                 copyfile(source, folder / f"{i}-{source.name}")
+web_licenses = target / "mobile-web"
+web_licenses.mkdir(exist_ok=True)
+for vendor in ("exifr", "fflate"):
+    notice = Path("../mobile/web/vendor") / f"{vendor}.LICENSE.txt"
+    copyfile(notice, web_licenses / notice.name)

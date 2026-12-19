@@ -10,6 +10,8 @@
 | --- | --- |
 | macOS 15 及以上 | 解压 LumaCull-macOS.zip，将 LumaCull.app 拖进「应用程序」。支持 Apple 芯片和 Intel。 |
 | Windows x64 | 将 LumaCull-Windows-x64.zip 完整解压到本地，打开 LumaCull 文件夹里的 LumaCull.exe。请保留旁边的 _internal 和 licenses 文件夹。 |
+| Android 9 及以上 | 打开 LumaCull-Android.apk 安装，或扫码体验。 |
+| iPhone / iPad | 桌面版点「手机选片」扫码，或用 Xcode 为独立版签名。 |
 
 无需安装 Python、下载模型或登录账户。Mac 包采用本机临时签名，未做 Apple 公证。Windows 包未使用发行商证书签名，首次打开下载的副本时系统可能提示来源未知。请确认来自本仓库的发布页。
 
@@ -18,6 +20,35 @@
 3. **只比较难选的。** C 固定一张对比，左右键换另一张，Z 查看细节。可给候选评星。勾选多张后，标记与评星可批量处理。
 4. **复核再清理。** 在「待删除」逐张查看，想留下的按 U 移出列表。点移到废纸篓或回收站，核对实际文件路径、组数和容量，最后确认。按 X 或接受相似建议只会改变标记。
 5. **交付。** 需要继续精修时用复制原片，把已保留的素材送到新目录。想直接分享时选好照片按 E，选风格和边框，导出 JPEG 副本。
+
+## 手机上先挑，回电脑出片
+
+<p><img src="docs/iPhone.png" width="28%" alt="iPhone 首页">　<img src="docs/Mobile.png" width="28%" alt="手机添加尼康参数边框">　<img src="docs/Mobile-Grade.png" width="28%" alt="手机调色建议与亮度直方图"></p>
+
+### 免安装扫码
+
+1. 手机和电脑连接同一个可信的私人 Wi-Fi。打开桌面端拾光，点右上角「手机选片」或二维码图标，选择本机网卡并开启手机入口。
+2. 用相机扫码打开网页，选择手机相册里的照片和视频，或「从文件导入 RAW」。**手机端只读取手机上选中的素材**。电脑只提供网页界面，不会分享电脑文件夹，也不接收手机照片。
+3. 本地 HTTP 连接没有加密，请在可信网络使用。入口只在手动开启后有效，关闭窗口或 30 分钟后停止。保持手机标签页打开直到完成导出。重新打开时要再次选择本机文件，避免依赖浏览器长期保留照片权限。
+
+### 独立使用
+
+- **Android** 至少需要 Android 9，建议更新系统 WebView。下载本仓库发布页中的 `LumaCull-Android.apk`，通过系统安装界面打开。运行时无需桌面端。系统文件选择器可多选，导出时可指定保存位置。
+- **iPhone 和 iPad** 通过扫码即可使用。独立运行版本需要 iOS 16 或更高版本和 Apple 开发签名。`LumaCull-iOS.zip` 内有完整的 Xcode 工程、未签名 IPA 及安装说明。需要自行签名时可参考 [iOS 说明](mobile/ios/README.md)。此包无法直接点按安装。
+- **手机网页版** 是可独立部署的静态应用，移动端无须外部 API。`LumaCull-Mobile-Web.zip` 解压后使用本机 localhost 或部署在自己的 HTTPS 站点。首次完整加载后支持离线重开。桌面扫码用的局域网 HTTP 入口不提供离线重开保证。
+
+### 手势、预设和导出
+
+- 左右滑动翻片，向上保留，向下标为待复核。支持撤销、星级、多选、照片和视频分栏、按拍摄日期精选及相似组。在手机确认复核只会从本次列表移出，不删除手机相册或文件夹里的原片。
+- 手机按亮度、细节、色彩和构图进行本地初筛，复杂场景识别和人物分组留给桌面版。RAW 单文件读取相机嵌入的 JPEG，尺寸取决于相机设置，可能小于传感器分辨率。配对浏览优先相机直出图。最新格式或视频编码可能无法解码。
+- 点「调色」设置风格、强度、边框、字段开关和文字，按「存为预设」命名。在「预设」页可以导入、收藏、管理及导出。多选照片后可以直接套用预设。单张导出 JPEG，多张导出 ZIP，每个压缩包最多 512 MiB，超大照片建议选 2560 像素并分批处理。
+- 两端通过 JSON 文件传递整套参数。预设保存在当前设备与应用中，请在重装、更换设备或清理浏览器数据之前导出备份。浏览器按站点地址保存数据，电脑的 IP 变化后需要重新导入。不同端的字体、显影和渲染实现存在差异。
+
+### 把手机标记带回电脑
+
+在手机「更多」里点「导出标记清单」，把 `LumaCull-list.txt` 用隔空投送、数据线等方式带回电脑。在电脑打开对应原片文件夹，再从「手机选片 → 导入手机选片清单」选择文件。**先核对匹配数，再确认导入**。整次导入可用 ⌘ Z 或 Ctrl Z 撤销。
+
+只匹配能够唯一对应的同名、同字节数文件。配对的两份文件合并为一次操作。只带回保留标记与更高的星级，忽略待复核、已有待删和冲突项。手机系统或聊天软件重命名、压缩或转换照片后，匹配可能失败。建议通过「文件」导入原件。清单里包含文件名和星级，分享前请检查。
 
 ## 我的预设与批量出片
 
@@ -117,3 +148,11 @@ python licenses.py
 [Mac 模型授权](Resources/AI/NOTICE.md)　·　[Windows 模型授权](windows/models/NOTICE.md)　·　[调色参数及来源](Resources/Looks.json)
 
 示例图使用 [raw.pixls.us](https://raw.pixls.us/) 及 [moon](https://github.com/code4fukui/moon) 的 CC0 相机样片。样张中的文字用于演示排版。
+
+### 回归与移动端构建
+
+- 安装 Windows 依赖后，从项目根目录运行 `python -B qa/cross_platform.py`。在 macOS 还会编译 Swift 验证器，交叉检查真实 JPEG 与预设文件。测试使用临时资料库和合成样片。
+- 为移动浏览器测试安装 Playwright 与 WebKit / Chromium，运行 `node qa/mobile_ui.cjs`。端到端测试覆盖实际导入、复核、预设和 JPEG / ZIP 导出。
+- Android 项目位于 `mobile/android`，使用 JDK 17、Android SDK 35 和 Gradle Wrapper。运行 `./gradlew assembleDebug connectedDebugAndroidTest` 可在模拟器上验证，运行 `./gradlew assembleRelease` 生成未签名包。使用本机 Android SDK 的 apksigner 签名，具体命令见 [签名脚本](scripts/sign-android.sh)。本机签名身份独立保存，未提交至仓库，发布更新时保留相同签名身份。
+- iOS 使用 Xcode 与 XcodeGen，运行 `mobile/ios/build.sh` 与 `mobile/ios/smoke.sh`。详细步骤见[手机端构建工作流](.github/workflows/mobile.yml)。
+- 手机版随包提供 [exifr](mobile/web/vendor/exifr.LICENSE.txt) 和 [fflate](mobile/web/vendor/fflate.LICENSE.txt) 的许可文本。

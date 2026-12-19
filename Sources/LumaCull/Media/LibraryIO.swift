@@ -22,6 +22,14 @@ struct TrashRecord: Codable, Sendable {
 }
 
 enum LibraryIO {
+    static func unchanged(_ asset:Asset) -> Bool {
+        for file in asset.files {
+            var info = stat()
+            if lstat(file.url.path,&info) != 0 || !info.matches(file) { return false }
+        }
+        return true
+    }
+
     private enum Format {
         case raw, jpeg, heif, other, video
 

@@ -16,6 +16,7 @@ struct Sheets: View {
         case .quick: "预设导出"
         case .shortcuts: "快捷键"
         case .settings: "偏好设置"
+        case .phone: "手机选片"
         case .export, .proofs: "导出"
         case .trash: "确认移入废纸篓"
         case .external: "外部模型评分"
@@ -38,6 +39,7 @@ struct Sheets: View {
             case .trash: trash
             case .export, .proofs: export
             case .settings: settings
+            case .phone: PhoneSheet(s:s)
             case .people: people
             case .external: external
             case .recovery: recovery

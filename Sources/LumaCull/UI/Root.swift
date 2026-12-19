@@ -112,6 +112,12 @@ struct RootView: View {
                 Rule(vertical:true).frame(height:19)
                 Glyph("info.circle","素材信息  I",selected:s.inspector) { s.inspector.toggle(); s.update() }
             } else { Spacer() }
+            if s.root == nil {
+                Button { s.show(.phone) } label: { Label("手机选片",systemImage:"qrcode.viewfinder") }
+                    .buttonStyle(ActionStyle(fill:Palette.gold.opacity(0.09),ink:Palette.gold))
+            } else {
+                Glyph("qrcode.viewfinder","手机选片") { s.show(.phone) }
+            }
             Glyph("keyboard","快捷键  ?") { s.show(.shortcuts) }
             Glyph("gearshape","设置  ⌘,") { s.show(.settings) }
         }.padding(.leading,7).padding(.trailing,13).frame(height:51)

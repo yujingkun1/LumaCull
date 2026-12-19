@@ -7,6 +7,7 @@ app="$stage/LumaCull.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Resources/Info.plist "$app/Contents/"
 cp -R Resources/{LumaCull.icns,Looks.json,AI} "$app/Contents/Resources/"
+cp -R mobile/web "$app/Contents/Resources/web"
 if [ -f README.md ]; then cp README.md "$app/Contents/Resources/"; fi
 plutil -lint "$app/Contents/Info.plist"
 sources=()

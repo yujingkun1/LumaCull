@@ -791,6 +791,7 @@ class Window(QMainWindow):
         self.subfolders.toggled.connect(self.change_recursive)
         header.addWidget(self.subfolders)
         self.folder = label(header, "尚未打开文件夹", "sub", 1)
+        self.phone_button = button(header, "手机选片", self.phone, tip="通过同一 Wi-Fi 在手机浏览器打开拾光")
         self.preset_button = button(header, "预设出片", self.preset_export,
                                     tip="调色预设库与批量 JPEG 导出   Ctrl + Shift + E\n也可拖入预设 JSON 文件")
         self.export_button = button(header, "导出副本", self.export_menu)
@@ -835,6 +836,7 @@ class Window(QMainWindow):
         welcome_buttons.addStretch()
         self.welcome_open = button(welcome_buttons, "选择文件夹", self.choose, "primary")
         self.recent = button(welcome_buttons, "最近使用", self.recent_menu)
+        button(welcome_buttons, "手机选片", self.phone)
         self.recent.setEnabled(bool(self.db.read("recent", [])))
         welcome_buttons.addStretch()
         intro.addStretch()
@@ -1374,6 +1376,8 @@ class Window(QMainWindow):
         self.open_button.setEnabled(not busy)
         self.rescan.setEnabled(loaded and not busy)
         self.subfolders.setEnabled(not busy)
+        self.phone_button.setVisible(loaded)
+        self.phone_button.setEnabled(not busy)
         self.preset_button.setEnabled(not busy)
         self.export_button.setEnabled(loaded and not busy and bool(self.shots))
         self.undo_button.setEnabled(bool(self.undo))
@@ -1797,6 +1801,7 @@ class Window(QMainWindow):
             option.triggered.connect(lambda _=False, shots=rows: self.export(shots))
         menu.addSeparator()
         menu.addAction("导出联系表…    Ctrl+Shift+P", self.contact_sheet)
+        menu.addAction("导入手机选片清单…", self.import_phone_list)
         lightroom = menu.addAction("复制 Lightroom 文件名列表    Ctrl+Shift+C")
         lightroom.setEnabled(bool(self.selected))
         lightroom.triggered.connect(self.copy_stems)
@@ -2012,6 +2017,91 @@ class Window(QMainWindow):
             "\n".join(file.name for s in self.shots if s.id in self.selected for file in s.files)))
         menu.exec(point)
 
+    def phone(self, parent=None):
+        from phone_ui import PhoneDialog
+        dialog = PhoneDialog(parent or self, can_import=bool(self.shots))
+        try:
+            result = dialog.exec()
+        finally:
+            dialog.stop()
+            dialog.deleteLater()
+        if result == PhoneDialog.IMPORT:
+            if parent is not None:
+                parent.accept()
+            self.import_phone_list()
+
+    def import_phone_list(self):
+        if self.io or self.scanning or not self.shots:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "导入手机选片清单", "", "拾光选片清单 (*.txt *.tsv)")
+        if not path:
+            return
+        import phone_import
+        self.stop_slides()
+        self.io = True
+        self.update_labels()
+        self.notify("正在核对清单中的文件名和字节数…")
+        shots, marks = tuple(self.shots), self.marks.copy()
+
+        def ready(report, error):
+            self.io = False
+            self.update_labels()
+            if error:
+                self.warn(f"无法导入手机选片清单\n{error}")
+            elif self.confirm_phone_list(report):
+                self.commit_phone_list(report)
+            else:
+                self.notify("未更改本机标记")
+
+        self.work.submit("io", lambda: phone_import.prepare(path, shots, marks), ready)
+
+    def confirm_phone_list(self, report):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("导入手机选片清单")
+        dialog.resize(540, 432)
+        box = layout(dialog, margin=18, gap=10)
+        label(box, f"将更新 {len(report.changes):,} 项素材", "title")
+        label(box, f"新增保留 {report.picked:,} 项    ·    提高星级 {report.raised:,} 项", "gold")
+        label(box, f"共 {report.rows:,} 行    ·    无匹配 {report.missing:,}    ·    重名冲突 {report.ambiguous:,}"
+              f"    ·    忽略 {report.ignored:,}", "sub")
+        label(box, f"已跳过本机待删 {report.protected:,} 项，另有 {report.unchanged:,} 项无需修改。", "sub")
+        note = label(box, "仅匹配文件名和字节数一致的素材。配对合并为一项，忽略手机待复核标记。"
+                          "不会降低星级或更改原片，可按 Ctrl+Z 整批撤销。", "sub")
+        note.setWordWrap(True)
+        preview = QPlainTextEdit()
+        preview.setReadOnly(True)
+        lines = []
+        for key, (flag, stars) in report.changes.items():
+            if len(lines) == 200:
+                lines.append(f"另有 {len(report.changes)-200:,} 项…")
+                break
+            item = self.items[key]
+            name = " + ".join(p.name for p in item.files)
+            lines.append(f"{'保留' if flag else '未标记'}    ★ {stars}     {name}")
+        preview.setPlainText("\n".join(lines) or "没有需要更改的标记")
+        box.addWidget(preview, 1)
+        _, actions = row(box)
+        actions.addStretch()
+        button(actions, "取消", dialog.reject).setDefault(True)
+        apply = button(actions, f"应用 {len(report.changes):,} 项", dialog.accept, "primary")
+        apply.setAutoDefault(False)
+        apply.setEnabled(bool(report.changes))
+        confirmed = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        return confirmed
+
+    def commit_phone_list(self, report):
+        if not report.changes or self.io or self.scanning:
+            return
+        if any(key not in self.items or self.marks.get(key, (0, 0)) != old for key, old in report.before.items()):
+            self.warn("本机标记已变化，请重新导入清单。")
+            return
+        if self.apply_marks(report.changes):
+            self.undo = (self.undo + [report.before])[-80:]
+            self.undo_button.setEnabled(True)
+            self.setFocus()
+            self.notify(f"已导入 {len(report.changes):,} 项手机标记    ·    Ctrl+Z 整批撤销")
+
     def settings(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("本机设置")
@@ -2053,6 +2143,7 @@ class Window(QMainWindow):
             dialog.accept()
             self.notify("最近打开记录已清空。")
 
+        button(box, "手机选片  ·  局域网扫码入口", lambda: self.phone(dialog))
         button(box, "清理缩略图缓存", clear_thumbs)
         button(box, "清空最近打开记录", clear_history)
         button(box, "清除全部 AI 记录", clear_ai, "bad")
@@ -2328,6 +2419,35 @@ def smoke(app, window):
         check(jpeg.size == contactsheet.A4 and jpeg.info.get("dpi") == (300, 300), "A4 print size")
     proof.close()
     proof.deleteLater()
+    # Exercise the packaged QR encoder and web bundle without opening any LAN address.
+    from http.client import HTTPConnection
+    import phone_session
+    local = phone_session.Session("127.0.0.1", 8, port=0)
+    client = HTTPConnection(local.host, local.port, timeout=4)
+    try:
+        with phone_session.qr_code(local.url) as code:
+            check(code.width == code.height and code.width >= 200, "offline phone QR")
+        client.request("GET", local.prefix)
+        page = client.getresponse()
+        check(page.status == 200 and b"app.js" in page.read(), "bundled phone web app")
+    finally:
+        client.close()
+        local.close()
+    check(local.closed.is_set(), "phone entry closed")
+    import phone_import
+    manifest = base / "LumaCull-list.txt"
+    lines = [phone_import.HEADER]
+    for source in pair.files:
+        lines.append(f"DCIM/{source.name}\t保留\t5\t照片\t{source.stat().st_size}")
+    other = photos[1].files[0]
+    lines.append(f"{other.name}\t未标记\t3\t照片\t{other.stat().st_size}")
+    manifest.write_text("\n".join(lines), encoding="utf-8-sig")
+    plan = phone_import.prepare(manifest, window.shots, window.marks)
+    check(len(plan.changes) == 2 and plan.picked == 1 and plan.raised == 2, "manifest pairing")
+    window.commit_phone_list(plan)
+    check(window.marks[pair.id] == (1, 5) and window.marks[photos[1].id] == (0, 3), "phone marks")
+    window.undo_mark()
+    check(window.marks[pair.id] == (0, 4) and window.marks[photos[1].id] == (0, 0), "undo phone batch")
     window.shelf("top")
     window.limit.setValue(1)
     check(len(window.pos) == 1, "top N")

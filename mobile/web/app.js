@@ -1,6 +1,9 @@
 (() => {
   "use strict";
   const M = window.LumaMedia, R = window.LumaRender, looks = window.LUMA_LOOKS;
+  // WebKit file:// origins cannot load a PWA manifest. Activate it on web origins only.
+  const manifestLink = document.querySelector('link[rel="manifest"]');
+  if (!window.lumaNative && /^https?:$/.test(location.protocol)) manifestLink.href = manifestLink.dataset.href;
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -57,6 +60,7 @@
   function toast(s) {
     if ($("sheet").open) { $("message").textContent = s; return; }
     $("toast").textContent = s;
+    $("toast").className = editor ? "editing" : viewer ? "viewing" : "";
     $("toast").hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => $("toast").hidden = true, 2450);
@@ -106,7 +110,7 @@
   window.addEventListener("pagehide", storeMarks);
   const cleanFilters = () => ({ sort: "name", search: "", flag: false, raw: false, min: 0 });
   let all = [], shown = [], kind = "photo", page = "grid", filters = cleanFilters(), ranked = null;
-  let multi = false, selected = new Set(), history = [], viewer = null, editor = null;
+  let multi = false, selected = new Set(), history = [], viewer = null, editor = null, grouping = null;
   const tabs = { grid: "素材", pick: "保留", reject: "待复核", preset: "预设" };
   const nameOf = item => item.files.length === 2 ? item.name + " · " + M.ext(item.file).toUpperCase() + " + RAW" : item.file.name;
   const marked = type => all.filter(s => s.flag === type);
@@ -155,7 +159,10 @@
   function group(list) { return page === "grid" ? list : list.filter(s => s.flag === page); }
   function refreshList() {
     let list = group(all).filter(x => x.type === kind);
-    if (ranked) list = ranked.filter(x => list.includes(x));
+    if (ranked) {
+      const current = new Set(list);
+      list = ranked.filter(x => current.has(x));
+    }
     if (filters.search) list = list.filter(s => s.files.some(f => f.name.toLowerCase().includes(filters.search.toLowerCase())));
     if (filters.min) list = list.filter(s => s.stars >= filters.min);
     if (filters.raw) list = list.filter(s => s.raw);
@@ -169,7 +176,7 @@
     page = target;
     const subset = group(all);
     kind = type || (subset.some(s => s.type === kind) ? kind : subset[0]?.type || "photo");
-    multi = false; selected.clear(); filters = cleanFilters(); ranked = null;
+    multi = false; selected.clear(); filters = cleanFilters(); ranked = null; grouping = null;
     home(true);
   }
   function nav() {
@@ -214,8 +221,10 @@
           button("multi", "选择", "soft small", "", "", shown.length ? "" : "disabled") :
           button("mark", "清除标记", "soft small", "", "", selected.size ? "" : "disabled")) + "</div>" +
         (filtered() || page === "reject" && shown.length ? '<div class="note row between">' +
-          (filtered() ? button("clearFilter", "重置 · 当前 " + shown.length + " 项", "small gold", "close")
+          (filtered() ? button("clearFilter", grouping ? "相似照片 · " + shown.length + " 张" :
+            ranked ? "精选前 " + shown.length + " 张" : "重置 · 当前 " + shown.length + " 项", "small gold", "close")
             : '<span class="hint">移出列表不影响原片</span>') +
+          (grouping && !multi ? button("alternates", "选择备选", "small soft", "check") : "") +
           (page === "reject" && shown.length ? button("review", "移出" + (multi ? "所选" : "列表"), "reject small", "",
             "", multi && !selected.size ? "disabled" : "") : "") + "</div>" : "");
     } else shown = [];
@@ -236,6 +245,10 @@
   const tiles = new Map(), thumbs = new Map(), queued = new Map(), running = new Set();
   const scroll = $("grid"), host = $("tiles");
   let columns = 3, pitch = 0, painting = 0;
+  function scoreLabel(item) {
+    const group = grouping?.get(item);
+    return group ? group.id + " · " + (group.first ? "优选" : "备选") : ranked ? item.score + " 分" : "";
+  }
   function stopThumbs() {
     for (const src of thumbs.values()) if (src) URL.revokeObjectURL(src);
     thumbs.clear(); queued.clear();
@@ -243,7 +256,7 @@
   function paintTile(el, item, source) {
     const has = selected.has(item), video = item.type === "video";
     el.className = "tile" + (has ? " selected" : "");
-    el.setAttribute("aria-label", nameOf(item) + (item.flag ? " " + tabs[item.flag] : "") +
+    el.setAttribute("aria-label", nameOf(item) + (ranked ? " " + scoreLabel(item) : "") + (item.flag ? " " + tabs[item.flag] : "") +
       (item.stars ? " " + item.stars + " 星" : ""));
     if (multi) el.setAttribute("aria-pressed", has);
     const chip = video ? ic("video") + clock(item.duration) :
@@ -252,6 +265,7 @@
       '<span class="fallback">' + ic(item.type) + (source === null ? esc(M.ext(item.file).toUpperCase()) : "") + "</span>") +
       (chip ? '<span class="chip">' + chip + "</span>" : "") +
       (item.flag ? '<span class="flag ' + item.flag + '">' + ic(item.flag) + "</span>" : "") +
+      (ranked ? '<span class="score ' + (grouping?.get(item)?.first ? "pick" : "") + '">' + scoreLabel(item) + "</span>" : "") +
       (item.stars ? '<span class="badge">' + ic("star") + item.stars + "</span>" : "") +
       (multi ? '<span class="circle">' + (has ? ic("check") : "") + "</span>" : "");
   }
@@ -406,6 +420,7 @@
       (page === "grid" ? check("unmarked", "仅未标记", filters.flag) : "") +
       (kind === "photo" ? check("rawOnly", "包含 RAW", filters.raw) : "") +
       (kind === "photo" && page !== "reject" ? button("rank", "按日期精选照片", "option gold", "spark") : "") +
+      (kind === "photo" && page !== "reject" ? button("similar", "查找相似照片", "option gold", "compare") : "") +
       '<div class="row actions">' + button("clearFilter", "重置", "soft") + button("apply", "应用筛选", "primary") + "</div>");
   }
   function menu() {
@@ -413,6 +428,7 @@
       button("add", "选择照片和视频", "option", "photo") + button("files", "从文件导入 RAW 等素材", "option", "open") +
       (folder.webkitdirectory ? button("folder", "导入文件夹", "option", "grid") : "") +
       (all.some(s => s.type === "photo") ? button("rank", "按日期精选照片", "option", "spark") : "") +
+      (all.some(s => s.type === "photo") ? button("similar", "查找相似照片", "option", "compare") : "") +
       (all.length ? button("manifest", "导出标记清单", "option", "list") : "") +
       button("importPreset", "导入预设文件", "option", "preset") +
       button("help", "选片与调色指南", "option", "ask") +
@@ -425,7 +441,10 @@
       "<h3>02　浏览</h3>" + hint("左右滑动切换。向上保留，向下标待复核。再次点按同一星级或标记可取消。外接键盘支持 ← →、P、X、U 和 0 至 5。") +
       "<h3>03　精选</h3>" + hint("照片筛选中可按日期和明暗、细节得分排序。选中多张照片，可统一调色和添加相框。视频支持浏览和标记。") +
       "<h3>04　导出</h3>" + hint("单张保存为 JPEG，批量打包成 ZIP。预设可通过 JSON 文件在拾光手机和电脑端之间传递。") +
-      "<h3>05　隐私</h3>" + hint("不会修改或删除相册原片。相机参数仅读取真实 EXIF，地点由你填写。可在更多操作里导出标记清单。") +
+      "<h3>05　把选片结果带回电脑</h3>" +
+      hint("点按「更多」→「导出标记清单」，发送 TXT 给电脑。在电脑打开同一原片文件夹，通过「手机选片」的「导入手机选片清单」预览确认。") +
+      hint("只导入唯一同名同大小素材的保留和更高星级，不转移待复核。") +
+      "<h3>06　隐私</h3>" + hint("不会修改或删除相册原片。相机参数仅读取真实 EXIF，地点由你填写。") +
       hint("本地开源组件 · exifr 7.1.3 · fflate 0.8.2 · MIT"));
   }
 
@@ -445,8 +464,10 @@
   function viewTools() {
     const { item, index, list, raw } = viewer;
     $("viewHead").innerHTML = icon("back", "返回列表", "left") +
-      '<div class="title"><strong class="ellipsis">' + esc(nameOf(item)) + "</strong><small>" + (index + 1) + " / " +
-      list.length + (item.raw && (raw || item.raw === item.file) ? " · RAW 内嵌预览" : "") + "</small></div>" +
+      '<div class="title"><strong class="ellipsis">' + esc(item.files.length > 1 ? item.name : item.file.name) +
+      '</strong><small class="ellipsis">' + (index + 1) + " / " + list.length +
+      (ranked ? " · " + scoreLabel(item) : "") +
+      (item.raw && (raw || item.raw === item.file) ? " · RAW 内嵌预览" : item.raw ? " · JPG + RAW" : "") + "</small></div>" +
       (item.files.length > 1 ? button("raw", raw ? "切换 JPG" : "看 RAW", "small soft") : "") +
       icon("undo", "撤销", "undo", "", !history.length) + icon("info", "文件信息", "info");
     $("viewFoot").innerHTML = '<div class="row between">' + icon("prev", "上一张", "left", "", !index) +
@@ -461,6 +482,7 @@
     const list = viewer?.list || shown;
     const item = list[index];
     if (!item) return;
+    $("toast").hidden = true;
     clearView();
     const token = viewToken;
     viewer = { list, index, item, raw: useRaw };
@@ -547,6 +569,7 @@
     const list = viewer ? [viewer.item] : multi ? shown.filter(s => selected.has(s)) :
       all.filter(i => i.type === "photo" && i.flag !== "reject");
     if (!list.length || list[0].type !== "photo") { toast("请先选择照片"); return; }
+    $("toast").hidden = true;
     editor = {
       list: viewer || multi ? list : list.slice(0, 1), index: 0, item: null, raw: !!viewer?.raw,
       settings: preset ? unroll(preset) : R.defaults(), look: preset ? "" : "neutral", saved: preset?.id,
@@ -749,12 +772,21 @@
     const e = editor;
     if (!e.source) { toast("请先打开可预览的照片"); return; }
     const l = looks.find(l => l.id === e.look) || looks[0];
-    const { grade, reason } = e.reading;
+    const { grade, reason, bins, tags } = e.reading;
     const rows = g => "<dl>" + Object.entries(g).filter(([, v]) => !!v).map(([k]) =>
       "<dt>" + R.controls[k][0] + "</dt><dd>" + values(g, k) + "</dd>").join("") + "</dl>";
+    const max = Math.max(...bins);
+    const graph = '<div class="hist" role="img" aria-label="照片亮度直方图，由暗到亮">' +
+      bins.map(n => '<i style="height:' + Math.ceil(100 * Math.sqrt(n / max)) + '%"></i>').join("") +
+      '</div><small class="row between"><span>暗部</span><span>亮度分布</span><span>亮部</span></small>';
+    const score = l => l.tags.filter(t => tags.includes(t)).length;
+    const ideas = looks.filter(l => l.id !== e.look && score(l)).sort((a,b) => score(b) - score(a)).slice(0, 3);
+    const suggested = '<div class="row ideas">' + ideas.map(l => button("tryLook", l.name, "small soft", "", l.id)).join("") + "</div>";
     sheet(lesson ? l.name + " · 调色思路" : "本机调色建议",
-      (lesson ? hint(l.lesson) + "<h3>当前参数</h3>" + rows(e.settings.grade) + hint(l.source)
-        : hint(reason) + rows(grade) + hint("根据亮度分布与色彩测算。应用后替换当前调色参数，保留边框与输出设置。" +
+      (lesson ? hint(l.lesson) + "<h3>当前参数</h3>" + rows(e.settings.grade) +
+        hint(l.source + " · 拾光原创调色参考") : graph + hint(reason) + rows(grade) +
+        "<h3>按明暗与色调推荐</h3>" + suggested +
+        hint("点按风格或应用建议会替换当前调色参数，保留边框与输出设置。" +
           (e.list.length > 1 ? "整组将使用这张照片的建议。" : "")) + actions("auto", "应用建议")));
   }
   swipe(preview, amount => showEditor(editor.index + amount));
@@ -779,6 +811,18 @@
     sheet("管理预设", hint(p.name) + button("preset", "应用到照片", "option", "adjust", id) +
       button("rename", "重命名", "option", "edit", id) + button("exportOne", "导出 JSON", "option", "export", id) +
       button("deletePreset", "删除预设", "option reject", "reject", id));
+  }
+  function sharePresets(id) {
+    const list = id ? [byId(id)] : presets;
+    const personal = list.some(p => Object.keys(R.custom).some(k => !!p.fields[k]));
+    if (!personal) {
+      close(); return save(R.dump(list), "LumaCull-presets.json");
+    }
+    sheet("导出 " + list.length + " 个预设",
+      hint("为保护隐私，默认清空预设中的地点、摄影署名和短标题。本机保存的内容不变。") +
+      check("includeText", "在 JSON 中保留这些文字", false) +
+      '<div class="row actions">' + button("close", "取消", "soft") +
+      button("confirmShare", "导出 JSON", "primary", "", id) + "</div>");
   }
   function savePreset(id = "") {
     const p = byId(id), s = p || editor.settings;
@@ -911,14 +955,17 @@
   }
 
   // Local, explainable screening. Never change picks or rejects based on scores alone.
-  function rankSheet() {
-    sheet("按日期精选", hint("在全部未标为待复核的照片中，按亮度分布、细节和反差从高到低挑选。仅提供参考，不改变已有标记。") +
+  function rankSheet(similar) {
+    sheet(similar ? "查找相似照片" : "按日期精选", hint(similar ?
+      "按构图和色彩寻找相近照片。每组优先保留你已标记或星级较高的照片，再按亮度和细节推荐。仅供核对，不会自动更改标记。" :
+      "在全部未标为待复核的照片中，按亮度分布、细节和反差从高到低挑选。仅提供参考，不改变已有标记。") +
       field("日期", '<input type="date" id="day">') + hint("留空表示全部日期。优先使用拍摄日期，缺少时按文件修改日期。") +
-      field("前几张", '<input type="number" id="count" min="1" max="500" value="10" inputmode="numeric">') +
-      actions("startRank", "开始精选"));
+      (similar ? hint("不分析待复核的照片。「选择备选」会跳过已保留或已评星的照片。") :
+        field("前几张", '<input type="number" id="count" min="1" max="500" value="10" inputmode="numeric">')) +
+      actions(similar ? "startSimilar" : "startRank", similar ? "开始比对" : "开始精选"));
   }
-  async function rank() {
-    const day = $("day").value, count = +$("count").value;
+  async function rank(similar) {
+    const day = $("day").value, count = similar ? 1 : +$("count").value;
     if (!Number.isInteger(count) || count < 1 || count > 500) throw new Error("请输入 1 至 500 之间的整数");
     const items = all.filter(i => i.type === "photo" && i.flag !== "reject"), list = [];
     if (!items.length) throw new Error("没有符合条件的照片");
@@ -932,9 +979,10 @@
         let img;
         try {
           if (day && ((await M.info(item)).date || M.localDay(item.file.lastModified)) !== day) continue;
-          if (item.score == null) {
+          if (item.score == null || !item.fingerprint) {
             img = await M.photo(item, 300);
             item.score = R.reading(img).quality;
+            item.fingerprint = R.fingerprint(img);
           }
           list.push(item);
         } catch { skipped++; }
@@ -943,10 +991,22 @@
     } finally { finish(); }
     if (job.cancelled) { toast("已停止分析"); return; }
     if (!list.length) { toast("没有找到可分析的照片"); return; }
-    ranked = list.sort((a, b) => b.score - a.score || M.compare(a, b)).slice(0, count);
+    let message;
+    if (similar) {
+      const groups = R.similarGroups(list);
+      if (!groups.length) { toast("没有找到明显相似的照片"); return; }
+      grouping = new Map();
+      groups.forEach((group, i) => group.forEach((item, j) => grouping.set(item, { id: i + 1, first: !j })));
+      ranked = groups.flat();
+      message = "找到 " + groups.length + " 组相似照片";
+    } else {
+      grouping = null;
+      ranked = list.sort((a, b) => b.score - a.score || M.compare(a, b)).slice(0, count);
+      message = "已按得分展示前 " + ranked.length + " 张";
+    }
     page = "grid"; kind = "photo"; filters = cleanFilters(); multi = false; selected.clear();
     home(true);
-    toast("已按得分展示前 " + ranked.length + " 张" + (skipped ? "，跳过 " + skipped + " 张" : ""));
+    toast(message + (skipped ? "，跳过 " + skipped + " 张" : ""));
   }
 
   window.lumaBack = () => {
@@ -975,9 +1035,14 @@
       case "apply":
         filters = { search: $("query").value.trim(), sort: $("sort").value, min: +$("minStars").value,
           flag: !!$("unmarked")?.checked, raw: !!$("rawOnly")?.checked };
-        ranked = null; close(); home(true); break;
-      case "rank": rankSheet(); break;
-      case "startRank": await rank(); break;
+        ranked = null; grouping = null; close(); home(true); break;
+      case "rank": case "similar": rankSheet(action === "similar"); break;
+      case "startRank": case "startSimilar": await rank(action === "startSimilar"); break;
+      case "alternates":
+        selected = new Set(shown.filter(s => !s.stars && !s.flag && grouping?.get(s)?.first === false));
+        if (!selected.size) toast("备选照片已有标记或星级，请手动选择");
+        else { multi = true; home(); }
+        break;
       case "clearFilter": close(); go(page, kind); break;
       case "page": go(value); break;
       case "kind": go(page, value); break;
@@ -1006,6 +1071,11 @@
       case "resetControl":
         editor.settings.grade[editor.control] = 0; editor.saved = editor.look = null; panel(); dirty(); break;
       case "learn": case "suggest": suggest(action === "learn"); break;
+      case "tryLook":
+        editor.panel = "look"; editor.look = value; editor.saved = null;
+        editor.settings.grade = copy(looks.find(l => l.id === value).params);
+        editor.settings.strength = 1;
+        close(); panel(); dirty(); break;
       case "auto":
         editor.settings.grade = copy(editor.reading.grade); editor.settings.strength = 1;
         editor.saved = editor.look = null; editor.panel = "tune"; close(); panel(); dirty(); break;
@@ -1034,8 +1104,12 @@
         sheet("选择预设", orderedPresets().map(p => button("saved", p.name, "option", p.favorite ? "heart" : "preset", p.id)).join(""));
         break;
       case "importPreset": close(); $("presets").click(); break;
-      case "exportPresets": case "exportOne":
-        close(); await save(R.dump(value ? [byId(value)] : presets), "LumaCull-presets.json"); break;
+      case "exportPresets": case "exportOne": await sharePresets(value); break;
+      case "confirmShare": {
+        const list = copy(value ? [byId(value)] : presets);
+        if (!$("includeText").checked) for (const p of list) for (const key of Object.keys(R.custom)) p.fields[key] = "";
+        close(); await save(R.dump(list), "LumaCull-presets.json"); break;
+      }
       case "output": output(); break;
       case "render": await renderExport(); break;
     }

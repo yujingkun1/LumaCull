@@ -37,9 +37,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.0</string>
+	<string>1.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>120</string>
+	<string>130</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSAppTransportSecurity</key>
@@ -51,6 +51,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>LumaCull · 拾光 2026</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>当你手动开启手机入口时，允许同一局域网的手机加载拾光界面。不会分享你的照片。</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>浏览你选择的共享文件夹中的素材。</string>
 	<key>NSPrincipalClass</key>

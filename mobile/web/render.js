@@ -161,7 +161,64 @@
     if (Math.abs(cast) > .075) grade.warmth = cast > 0 ? -5 : 5;
     grade.saturation = color > .31 ? -5 : color < .13 ? 6 : 0;
     const quality = Math.round(45 * Math.min(1, (edges / n) * 5) + 35 * (1 - dark - light) + 20 * range);
-    return { grade, reason: reasons.join("。") || "曝光较均衡，建议保持自然色彩。", quality, bins };
+    const tags = [mean < .45 ? "dark" : "bright", range < .69 ? "flat" : "contrast"];
+    if (Math.abs(cast) > .03) tags.push(cast > 0 ? "warm" : "cool");
+    return { grade, reason: reasons.join("。") || "曝光较均衡，建议保持自然色彩。", quality, bins, tags };
+  }
+
+  // A compact, in-memory colour grid for finding candidates, never a deletion decision.
+  // Adjacent shots are compared directly. A coarse luminance layout also catches copies
+  // elsewhere in the roll. Every candidate must still pass a stricter comparison.
+  function fingerprint(source) {
+    const c = M.canvas(12, 12), ctx = M.context(c);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(source, 0, 0, 12, 12);
+    const grid = ctx.getImageData(0, 0, 12, 12).data;
+    M.free(c);
+    const blocks = new Float32Array(16);
+    let mean = 0, spread = 0, key = 0;
+    for (let p = 0; p < 144; p++) {
+      const i = p * 4;
+      grid[i + 3] = grid[i] * .2126 + grid[i + 1] * .7152 + grid[i + 2] * .0722;
+      mean += grid[i + 3] / 144;
+      blocks[Math.floor(p / 36) * 4 + Math.floor(p % 12 / 3)] += grid[i + 3] / 9;
+    }
+    for (let i = 3; i < grid.length; i += 4) spread += Math.abs(grid[i] - mean) / 144;
+    for (const block of blocks) key = (key << 1) | +(block > mean);
+    return { grid, key, mean, spread, ratio: source.width / source.height };
+  }
+  function near(a, b) {
+    if (Math.abs(a.ratio / b.ratio - 1) > .055 || Math.abs(a.mean - b.mean) > 32) return false;
+    const shift = a.mean - b.mean, limit = Math.min(14, 2 + Math.min(a.spread, b.spread) * .31) * 144;
+    let rgb = 0, detail = 0, outliers = 0;
+    for (let i = 0; i < a.grid.length; i += 4) {
+      const delta = Math.abs(a.grid[i + 3] - b.grid[i + 3] - shift);
+      detail += delta;
+      if (detail > limit || (delta > 42 && ++outliers > 9)) return false;
+      for (let j = 0; j < 3; j++) rgb += Math.abs(a.grid[i + j] - b.grid[i + j] - shift);
+    }
+    return rgb < Math.min(18 * 432, limit * 4 + 864);
+  }
+  function similarGroups(items) {
+    const groups = [], index = new Map(), recent = [];
+    for (const item of items) {
+      const sig = item.fingerprint;
+      const candidates = index.get(sig.key) || [];
+      let group = candidates.find(g => near(sig, g[0].fingerprint)) ||
+        recent.find(g => near(sig, g[0].fingerprint));
+      if (!group) {
+        group = [];
+        groups.push(group);
+        candidates.unshift(group);
+        if (candidates.length > 12) candidates.pop();
+        index.set(sig.key, candidates);
+      }
+      group.push(item);
+      if (recent[0] !== group) recent.unshift(group);
+      if (recent.length > 14) recent.pop();
+    }
+    return groups.filter(g => g.length > 1).map(g => g.sort((a, b) =>
+      +(b.flag === "pick") - +(a.flag === "pick") || b.stars - a.stars || b.score - a.score || M.compare(a, b)));
   }
 
   function labels(item, meta, f) {
@@ -335,5 +392,6 @@
     if (image !== output) M.free(image);
     return output;
   }
-  window.LumaRender = { controls, switches, custom, frames, sizes, defaults, uuid, validate, parse, dump, reading, render };
+  window.LumaRender = { controls, switches, custom, frames, sizes, defaults, uuid, validate, parse, dump,
+    reading, render, fingerprint, similarGroups };
 })();
