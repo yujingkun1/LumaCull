@@ -14,7 +14,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Event
-from typing import Callable
 
 # Set the test profile before importing modules that resolve cache locations on import.
 _SMOKE = "--smoke-test" in sys.argv
@@ -28,15 +27,15 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QPainter, QPainterPath,
-    QPen, QPixmap,
+    QPalette, QPen, QPixmap,
 )
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QAbstractScrollArea, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDateEdit,
-    QDialog, QDialogButtonBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
+    QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QStackedWidget, QToolTip,
+    QSizePolicy, QSlider, QSpinBox, QSplitter, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 import engine
@@ -153,8 +152,20 @@ def button(box, text, callback, style="", tip="", *, check=False):
     return item
 
 
+class DropDown(QComboBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor("#bdc0ca" if self.isEnabled() else "#757780"), 1.3))
+        x, y = self.width() - 15, self.height() // 2
+        p.drawLine(x - 3, y - 1, x, y + 2)
+        p.drawLine(x, y + 2, x + 3, y - 1)
+        p.end()
+
+
 def combo(box, values, tip=""):
-    item = QComboBox()
+    item = DropDown()
     item.addItems(values)
     item.setFocusPolicy(NO_FOCUS)
     item.setToolTip(tip)
@@ -314,7 +325,10 @@ class Images:
         while self.todo and len(self.running) < 3:
             key, shot = self.todo.popitem()
             self.running.add(key)
-            self.owner.work.submit("thumb", lambda s=shot: decode(s, 512),
+            # On a 4K contact sheet hundreds of tiles may be visible. Use a smaller
+            # tier so the visible working set stays inside the decoded-image budget.
+            side = 256 if self.owner.width() > 2450 and self.owner.tile_size <= 220 else 512
+            self.owner.work.submit("thumb", lambda s=shot, n=side: decode(s, n),
                                    lambda value, err, k=key, g=self.generation: self._receive(k, g, value))
 
     def _receive(self, key, generation, image):
@@ -516,9 +530,10 @@ class Sheet(QAbstractScrollArea):
 
 
 class Photo(QWidget):
-    def __init__(self, owner):
+    def __init__(self, owner, reference=False):
         super().__init__()
         self.owner = owner
+        self.reference = reference
         self.image = None
         self.message = ""
         self.zoom = 0.
@@ -536,9 +551,15 @@ class Photo(QWidget):
         self.zoom = min(12, max(.05, value)) if value else 0.
         if not self.zoom:
             self.offset = QPointF()
-        self.owner.zoom_button.setText(f"{self.zoom:.0%}  ·  适应" if self.zoom else "100%")
-        if was_fit and self.zoom:
-            self.owner.load_photo()
+        if self.reference:
+            if was_fit and self.zoom and self.owner.reference:
+                self.owner.load_reference()
+        else:
+            self.owner.zoom_button.setText(f"{self.zoom:.0%}  ·  适应" if self.zoom else "100%")
+            if was_fit and self.zoom:
+                self.owner.load_photo()
+            if self.owner.reference:
+                self.owner.ref_photo.set_zoom(self.zoom)
         self.update()
 
     def paintEvent(self, event):
@@ -554,6 +575,12 @@ class Photo(QWidget):
                                   min(max(0, -y), max(min(0, y), self.offset.y())))
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, scale < 1)
             p.drawImage(QRectF(x + self.offset.x(), y + self.offset.y(), width, height), im)
+        if self.reference and self.owner.reference:
+            p.setPen(QColor(GOLD))
+            box = QRect(10, 10, 195, 25)
+            p.fillRect(box, QColor("#da16171a"))
+            p.drawText(box, CENTER, p.fontMetrics().elidedText("参考  ·  " + self.owner.reference.name,
+                                                               Qt.TextElideMode.ElideMiddle, 184))
         if self.message:
             p.setPen(QColor("#f0efed"))
             box = QRect(0, self.height() - 34, self.width(), 34) if im else self.rect()
@@ -677,10 +704,15 @@ class Window(QMainWindow):
         self.current, self.selected, self.anchor = None, set(), None
         self.page, self.start, self.end = "all", "", ""
         self.person = None
+        self.person_index = {}
         self.names = self.db.read("names", {})
         self.tile_size = self.db.read("tile", 190)
         self.viewing = False
         self.image_task, self.prefetch = None, []
+        self.reference_task = self.reference = None
+        self.slides = QTimer(self)
+        self.slides.setInterval(2400)
+        self.slides.timeout.connect(self.slide_next)
         self.large_request = None
         self.setWindowTitle(NAME)
         self.resize(1390, 875)
@@ -826,12 +858,20 @@ class Window(QMainWindow):
         self.frame_label = label(line, "", "", 1)
         self.score_label = label(line, "", "gold")
         self.raw_button = button(line, "查看 RAW", self.load_photo, check=True)
-        self.zoom_button = button(line, "100%", lambda: self.photo.set_zoom(0 if self.photo.zoom else 1))
+        self.compare_button = button(line, "并排对比", self.compare, tip="固定当前照片，对比相邻照片   C", check=True)
+        self.slide_button = button(line, "幻灯播放", self.toggle_slides, tip="每 2.4 秒浏览下一张   S", check=True)
+        self.zoom_button = button(line, "100%", self.zoom_toggle, tip="原始尺寸 / 适应窗口   Z")
         button(line, "全屏", self.toggle_fullscreen, tip="F11")
+        self.photos = QWidget()
+        side = layout(self.photos, True, gap=2)
+        self.ref_photo = Photo(self, reference=True)
+        self.ref_photo.hide()
+        side.addWidget(self.ref_photo, 1)
         self.photo = Photo(self)
+        side.addWidget(self.photo, 1)
         self.video = Video(self)
         self.stage = QStackedWidget()
-        self.stage.addWidget(self.photo)
+        self.stage.addWidget(self.photos)
         self.stage.addWidget(self.video)
         body.addWidget(self.stage, 1)
         self.quality_note = label(body, "", "sub")
@@ -1100,6 +1140,7 @@ class Window(QMainWindow):
         self.groups = groups
         self.group_for = {key: i for i, group in enumerate(groups) for key in group}
         self.people = people
+        self.person_index = {p["id"]: i for i, p in enumerate(people)}
         if not any(person["id"] == self.person for person in people):
             self.person = people[0]["id"] if people else None
         self.refresh()
@@ -1276,7 +1317,7 @@ class Window(QMainWindow):
         loaded = self.root is not None
         ready = bool(self.current) and not busy
         self.actions.setVisible(loaded)
-        self.actions.setEnabled(ready)
+        self.actions.setEnabled(ready or (bool(self.undo) and not busy))
         self.workspace.setEnabled(not busy)
         self.open_button.setEnabled(not busy)
         self.rescan.setEnabled(loaded and not busy)
@@ -1297,7 +1338,10 @@ class Window(QMainWindow):
         self.review_button.setEnabled(bool(reject) and not busy)
         self.count_label.setText(f"显示 {len(self.pos):,} / {n:,}   ·   保留 {keep:,}   ·   待删 {reject:,}" if n else "")
         self.analyze_button.setEnabled(bool(np) and not busy)
-        self.analyze_button.setText("暂停分析" if self.ai_running else "继续分析" if 0 < len(self.analyses) < np else "分析照片")
+        self.analyze_button.setText("暂停分析" if self.ai_running else "继续分析" if 0 < len(self.analyses) < np else
+                                    "已分析全部照片" if np and len(self.analyses) == np else "分析照片")
+        if np == len(self.analyses) and not self.ai_running:
+            self.analyze_button.setEnabled(False)
         self.ai_status.setText("正在整理分组…" if self.grouping else
                                f"{'分析中' if self.ai_running else '已分析'}   {len(self.analyses):,} / {np:,}")
         self.progress.setRange(0, max(1, np))
@@ -1427,6 +1471,8 @@ class Window(QMainWindow):
         self.prefetch.clear()
 
     def back(self):
+        self.stop_slides()
+        self.end_compare()
         self.cancel_image()
         self.video.stop()
         self.photo.change(None)
@@ -1444,14 +1490,85 @@ class Window(QMainWindow):
         self.raw_button.setVisible(bool(item.raw))
         self.raw_button.setChecked(False)
         self.zoom_button.setVisible(item.kind == "photo")
+        self.slide_button.setVisible(item.kind == "photo")
+        self.compare_button.setVisible(item.kind == "photo")
+        self.compare_button.setEnabled(len(self.visible["photo"]) > 1 or self.reference is not None)
         if item.kind == "video":
+            self.end_compare()
+            self.stop_slides()
             self.stage.setCurrentWidget(self.video)
             self.video.play(item)
         else:
-            self.stage.setCurrentWidget(self.photo)
-            self.photo.set_zoom(0)
+            self.stage.setCurrentWidget(self.photos)
+            if not self.reference:
+                self.photo.set_zoom(0)
             self.photo.change(self.images.get(item), "正在读取…")
             self.load_photo()
+
+    def zoom_toggle(self):
+        if self.viewing and self.items[self.current].kind == "photo":
+            self.photo.set_zoom(0 if self.photo.zoom else 1)
+
+    def end_compare(self):
+        if self.reference_task:
+            self.reference_task.cancel()
+        self.reference_task = self.reference = None
+        self.ref_photo.change(None)
+        self.ref_photo.hide()
+        self.compare_button.setChecked(False)
+
+    def compare(self):
+        if self.reference:
+            self.end_compare()
+            return
+        if (not self.viewing or self.current not in self.pos or self.items[self.current].kind != "photo"
+                or len(self.visible["photo"]) < 2):
+            return
+        self.stop_slides()
+        self.reference = self.items[self.current]
+        self.compare_button.setChecked(True)
+        self.ref_photo.show()
+        self.ref_photo.zoom = self.photo.zoom
+        self.ref_photo.offset = self.photo.offset
+        self.ref_photo.change(self.photo.image)
+        self.load_reference()
+        self.step(1 if self.pos[self.current] + 1 < len(self.visible["photo"]) else -1)
+
+    def load_reference(self):
+        if self.reference_task:
+            self.reference_task.cancel()
+        item = self.reference
+        side = 0 if self.ref_photo.zoom else 2560
+        key = item.id, False, side
+        if key in self.images.full:
+            self.ref_photo.change(self.images.full[key])
+            return
+
+        def ready(image, err):
+            if self.reference == item and (not self.ref_photo.zoom) == bool(side):
+                self.ref_photo.change(image, "无法读取参考照片" if err else "")
+
+        self.reference_task = self.work.submit("image", lambda: decode(item, side), ready)
+
+    def stop_slides(self):
+        self.slides.stop()
+        self.slide_button.setChecked(False)
+        self.slide_button.setText("幻灯播放")
+
+    def toggle_slides(self):
+        if self.slides.isActive():
+            self.stop_slides()
+        elif self.viewing and self.items[self.current].kind == "photo":
+            self.end_compare()
+            self.slide_button.setChecked(True)
+            self.slide_button.setText("暂停播放")
+            self.slides.start()
+
+    def slide_next(self):
+        if not self.viewing or self.pos.get(self.current, -1) + 1 >= len(self.visible["photo"]):
+            self.stop_slides()
+        elif not QApplication.activeModalWidget() and not QApplication.activePopupWidget():
+            self.step(1)
 
     def load_photo(self):
         if not self.viewing or self.current not in self.pos or self.items[self.current].kind != "photo":
@@ -1682,7 +1799,7 @@ class Window(QMainWindow):
 
 
     def person_name(self, key):
-        index = next((i for i, p in enumerate(self.people) if p["id"] == key), None)
+        index = self.person_index.get(key)
         if index is None:
             return "选择人物"
         return self.names.get(key) or f"人物 {index + 1}"
@@ -1700,7 +1817,8 @@ class Window(QMainWindow):
         box.addWidget(search)
         people = list(self.people)
         rows = []
-        for _ in range(4):
+        names = {person["id"]: self.person_name(person["id"]) for person in people}
+        for _ in range(min(4, math.ceil(len(people) / 4))):
             _, line = row(box)
             for _ in range(4):
                 b = button(line, "", lambda: None)
@@ -1745,17 +1863,19 @@ class Window(QMainWindow):
             page[0] = n
             pending.clear()
             text = search.text().strip().casefold()
-            matches = [p for p in people if not text or text in self.person_name(p["id"]).casefold()]
+            matches = [p for p in people if not text or text in names[p["id"]].casefold()]
             for index, btn in enumerate(rows):
                 i = n * len(rows) + index
                 btn.setIcon(QIcon())
                 btn.setEnabled(i < len(matches))
+                btn.setStyleSheet("" if i < len(matches) else "background:transparent; border-color:transparent;")
                 if i >= len(matches):
                     btn.setText("")
                     continue
                 p = matches[i]
                 btn.setProperty("person", p["id"])
-                btn.setText(f"{self.person_name(p['id'])[:7]}\n{len(p['members'])} 张")
+                btn.setToolTip(names[p["id"]])
+                btn.setText(f"  {names[p['id']][:6]}\n{len(p['members'])} 张")
                 pending[btn] = p
             previous.setEnabled(n > 0)
             following.setEnabled((n+1) * len(rows) < len(matches))
@@ -1867,7 +1987,8 @@ class Window(QMainWindow):
                 ("P / X / U", "保留 / 标记待删 / 清除标记"),
                 ("1 – 5 / 0", "星级 / 清除星级"), ("Ctrl + Z", "撤销标记或星级"), ("E", "打开照片调色面板"),
                 ("Shift / Ctrl + 单击", "连续选择 / 逐个选择"), ("Ctrl + A", "选择当前筛选结果"),
-                ("F11 / Esc", "切换全屏 / 返回网格")]
+                ("C / Z", "并排对比 / 原始尺寸"), ("S / M", "幻灯播放 / 视频静音"),
+                ("F 或 F11 / Esc", "切换全屏 / 返回网格")]
         for key, description in keys:
             _, line = row(box)
             label(line, key, "gold").setFixedWidth(152)
@@ -1910,7 +2031,7 @@ class Window(QMainWindow):
             self.help()
         elif key == Qt.Key.Key_F5:
             self.reload()
-        elif key == Qt.Key.Key_F11:
+        elif key in (Qt.Key.Key_F11, Qt.Key.Key_F):
             self.toggle_fullscreen()
         elif key == Qt.Key.Key_Escape:
             if self.viewing:
@@ -1921,6 +2042,14 @@ class Window(QMainWindow):
                 self.select(self.items[self.current])
         elif not self.current:
             return False
+        elif key == Qt.Key.Key_C and not event.isAutoRepeat():
+            self.compare()
+        elif key == Qt.Key.Key_Z and not event.isAutoRepeat():
+            self.zoom_toggle()
+        elif key == Qt.Key.Key_S and not event.isAutoRepeat():
+            self.toggle_slides()
+        elif key == Qt.Key.Key_M and not event.isAutoRepeat():
+            self.video.mute.click()
         elif key == Qt.Key.Key_E and not event.isAutoRepeat():
             self.color_lab()
         elif key in (Qt.Key.Key_Right, Qt.Key.Key_Left):
@@ -1954,6 +2083,8 @@ class Window(QMainWindow):
         self.tick.stop()
         self.search_timer.stop()
         self.video.stop()
+        self.stop_slides()
+        self.end_compare()
         self.cancel_image()
         self.viewing = False
         self.flush()
@@ -2011,6 +2142,11 @@ def smoke(app, window):
     wait(lambda: all(s.id in window.images.thumbs for s in photos+videos), "visible previews")
     window.show_viewer()
     wait(lambda: window.photo.image is not None and not window.photo.message, "large preview")
+    window.compare()
+    wait(lambda: window.ref_photo.image is not None, "reference frame")
+    check(window.current == photos[1].id and window.reference.id == pair.id, "compare")
+    window.end_compare()
+    window.step(-1)
     window.step(1)
     check(window.current == photos[1].id, "next")
     window.step(-1)
@@ -2024,6 +2160,11 @@ def smoke(app, window):
     window.start_batch(True)
     wait(lambda: not window.ai_running and not window.grouping, "local inference")
     check(len(window.analyses) == 2, f"inference failed: {window.status.text()}")
+    import colorlab
+    presets = colorlab.looks()
+    guide = colorlab.guide(Image.fromarray(pixels), window.analyses[pair.id], presets)
+    check(len(guide.ids) == 3 and len(guide.histogram) == 64, "color guidance")
+    check(colorlab.render(Image.fromarray(pixels), guide.suggestion).size == (360, 240), "color preview")
     window.shelf("top")
     window.limit.setValue(1)
     check(len(window.pos) == 1, "top N")
@@ -2046,6 +2187,13 @@ def main():
     font = QFont("Microsoft YaHei UI" if sys.platform == "win32" else "PingFang SC")
     font.setPixelSize(13)
     app.setFont(font)
+    palette = app.palette()
+    for key, color in {"Window": "#191a1d", "WindowText": "#e5e5e7", "Text": "#e5e5e7",
+                       "Base": "#191a1d", "AlternateBase": "#24252a", "Button": "#34353a",
+                       "ButtonText": "#e5e5e7", "Highlight": "#77562d", "HighlightedText": "#ffe4bd",
+                       "PlaceholderText": "#90949c"}.items():
+        palette.setColor(getattr(QPalette.ColorRole, key), QColor(color))
+    app.setPalette(palette)
     app.setStyleSheet(STYLE)
     if ICON.exists():
         app.setWindowIcon(QIcon(str(ICON)))
@@ -2058,10 +2206,13 @@ def main():
         return 1
     if _SMOKE:
         try:
+            sys.excepthook = lambda *error: window.errors.append("".join(traceback.format_exception(*error)))
             return smoke(app, window)
         except Exception:
             if sys.stderr is not None:
                 traceback.print_exc()
+            if os.getenv("LUMACULL_SMOKE_LOG"):
+                Path(os.environ["LUMACULL_SMOKE_LOG"]).write_text(traceback.format_exc(), encoding="utf-8")
             return 1
         finally:
             window.close()
