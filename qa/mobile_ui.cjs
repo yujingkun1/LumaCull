@@ -68,7 +68,7 @@ async function check(engine) {
       ctx.fillRect(0, 0, c.width, c.height);
       return c.toDataURL("image/jpeg", .98).split(",")[1];
     });
-    const files = [10, 2, 3].map(i => ({
+    const files = [10, 2, 3, 12, 11].map(i => ({
       name: "旅行_" + i + ".JPG", mimeType: "image/jpeg", buffer: Buffer.from(jpg, "base64"),
     }));
     files.push({ name: "旅行_2.NEF", mimeType: "application/octet-stream", buffer: Buffer.from("synthetic") });
@@ -78,7 +78,7 @@ async function check(engine) {
     };
     await importPhotos();
     const names = await el(".tile").evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")));
-    assert.equal(names.length, 3);
+    assert.equal(names.length, 5);
     assert(names[0].includes("旅行_2") && names[0].includes("RAW") && names[2].includes("旅行_10"));
 
     await tap("tiles", "view", 0);
@@ -96,6 +96,23 @@ async function check(engine) {
     await tap("homeHead", "menu");
     const manifest = (await download(() => tap("sheet", "manifest"))).toString("utf8");
     for (const format of ["JPG", "NEF"]) assert(manifest.includes("旅行_2." + format + "\t待复核\t4"));
+
+    // All five items are visually identical. Keep the earlier reject out of
+    // the group, and protect the pick and the five-star shot from bulk actions.
+    await tap("nav", "page", "grid");
+    await tap("tiles", "view", 1);
+    await tap("viewFoot", "mark", "pick");
+    await tap("viewFoot", "rate", 5);
+    await tap("viewHead", "back");
+    await tap("tools", "filter");
+    await tap("sheet", "similar");
+    await tap("sheet", "startSimilar");
+    await tap("tools", "alternates");
+    assert.equal(await el(".tile").count(), 4);
+    const selected = await el(".tile.selected").evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")));
+    assert.equal(selected.length, 2);
+    for (const number of [11, 12]) assert(selected.some(label => label.includes("旅行_" + number + ".")));
+    await tap("homeHead", "multi");
 
     await tap("nav", "page", "preset");
     const example = JSON.parse(fs.readFileSync(path.join(__dirname, "presets.json"), "utf8"));
@@ -155,7 +172,7 @@ async function check(engine) {
     assert.deepEqual(await readLibrary(), [saved]);
     await importPhotos();
     assert.deepEqual(errors, []);
-    console.log(engine + " passed pairing, review, undo, manifest, presets, ZIP and offline restart");
+    console.log(engine + " passed pairing, review, undo, manifest, similar photos, presets, ZIP and offline restart");
   } finally {
     await browser.close();
   }
