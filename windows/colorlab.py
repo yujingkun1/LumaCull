@@ -14,15 +14,16 @@ from threading import Event
 import cv2
 import numpy as np
 from PIL import Image, ImageCms
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QColorSpace, QDesktopServices, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
+    QAbstractSpinBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QLineEdit,
     QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea,
     QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget,
 )
 
 import engine
+import frames
 import vision
 
 
@@ -216,13 +217,20 @@ def _source(shot: engine.Shot, side: int) -> Image.Image:
     return image
 
 
-def save(shot: engine.Shot, grade: dict, strength: float, name: str, into: Path) -> Path:
+def save(shot: engine.Shot, grade: dict, strength: float, name: str, into: Path,
+         frame: str = "none", fields: dict | None = None) -> Path:
     """Export a new JPEG only. Exclusive creation protects existing names and original media."""
     folder = engine._root(Path(into))
+    if frame != "none":
+        name += "-" + frames.DESIGNS[frame]
     suffix = re.sub(r"[^\w-]+", "-", name).strip("-")[:32] or "拾光"
     stem = shot.files[0].stem[:120].rstrip(" .")
     with _source(shot, 0) as photo:
         rendered = render(photo, grade, strength)
+    if frame != "none":
+        # Read EXIF separately for every file when applying one style to a batch.
+        with rendered:
+            rendered = frames.render(rendered, frame, shot, engine.metadata(shot), fields)
     with rendered:
         for index in range(1, 10001):
             ending = "" if index == 1 else f"-{index}"
@@ -248,6 +256,15 @@ def _image(photo: Image.Image) -> QImage:
     value = QImage(pixels, photo.width, photo.height, photo.width * 3, QImage.Format.Format_RGB888).copy()
     value.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
     return value
+
+
+def _preview(image, params, strength, frame, shot, metadata, fields):
+    with render(image, params, strength) as adjusted:
+        result = _image(adjusted)
+        if frame == "none":
+            return result, QImage()
+        with frames.render(adjusted, frame, shot, metadata, fields) as framed:
+            return result, _image(framed)
 
 
 def _thumbnails(image, presets):
@@ -303,7 +320,7 @@ def _button(box, text, callback, style="", checked=False):
 class _Viewer(QWidget):
     def __init__(self):
         super().__init__()
-        self.before = self.after = QImage()
+        self.before = self.after = self.framed = QImage()
         self.mode = "after"
         self.position = 0.5
         self.held = False
@@ -320,12 +337,15 @@ class _Viewer(QWidget):
                        Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.message)
             return
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        size = self.before.size().scaled(self.width() - 30, self.height() - 30,
-                                         Qt.AspectRatioMode.KeepAspectRatio)
+        mode = "before" if self.held else self.mode
+        picture = self.before if mode == "before" else self.after
+        if mode == "after" and not self.framed.isNull():
+            picture = self.framed
+        size = picture.size().scaled(self.width() - 30, self.height() - 30,
+                                     Qt.AspectRatioMode.KeepAspectRatio)
         area = QRectF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2,
                       size.width(), size.height())
-        mode = "before" if self.held else self.mode
-        p.drawImage(area, self.before if mode == "before" else self.after)
+        p.drawImage(area, picture)
         if mode == "split":
             x = area.x() + area.width() * self.position
             p.save()
@@ -457,7 +477,7 @@ class _Worker(QObject):
                     self.ready.emit(key, version, result, None)
         self.pool.submit(run)
 
-    def export(self, shots, grade, strength, name, folder):
+    def export(self, shots, grade, strength, name, folder, frame="none", fields=None):
         self.stop.clear()
 
         def write():
@@ -466,7 +486,7 @@ class _Worker(QObject):
                 if self.stop.is_set():
                     break
                 try:
-                    saved.append(save(shot, grade, strength, name, folder))
+                    saved.append(save(shot, grade, strength, name, folder, frame, fields))
                 except Exception as exc:
                     failed.append(f"{shot.name} · {exc}")
                 self.progress.emit(index + 1, len(shots))
@@ -505,7 +525,7 @@ class ColorLab(QDialog):
 
     def __init__(self, parent, shot, selected, analysis=None):
         super().__init__(parent)
-        self.setWindowTitle("拾光  ·  照片调色")
+        self.setWindowTitle("拾光  ·  调色与边框")
         self.setObjectName("lab")
         self.setStyleSheet(_STYLE)
         self.setMinimumSize(780, 545)
@@ -519,6 +539,7 @@ class ColorLab(QDialog):
         self.grade = _params({})
         self.strength = 1.0
         self.photo = None
+        self.metadata = {}
         self.recommendation = None
         self.exporting = self.rendering = False
         self.version = 0
@@ -537,7 +558,7 @@ class ColorLab(QDialog):
         header = QWidget()
         bar = _box(header, True, margin=11)
         left.addWidget(header)
-        _label(bar, "调色", "title")
+        _label(bar, "调色与边框", "title")
         filename = _label(bar, "  " + shot.files[0].name, "sub", fill=True)
         filename.setToolTip(shot.files[0].name)
         self.modes = {}
@@ -552,7 +573,9 @@ class ColorLab(QDialog):
         self._footer(root)
         self._select("neutral")
         self._enable(False)
-        self.worker.submit("photo", lambda: _source(shot, 1440))
+        for widget in self.findChildren(QWidget):
+            widget.installEventFilter(self)
+        self.worker.submit("photo", lambda: (_source(shot, 1440), engine.metadata(shot)))
 
     def _style_strip(self, left):
         area = QWidget()
@@ -563,7 +586,19 @@ class ColorLab(QDialog):
         self.category.addItem("全部风格")
         self.category.addItems(list(dict.fromkeys(p["category"] for p in self.presets.values())))
         heading.addWidget(self.category)
-        _label(heading, "按住空格看原图", "muted", fill=True)
+        _label(heading, "  参数边框", "muted")
+        self.frame_menu = QComboBox()
+        self.frame_menu.setAccessibleName("参数边框")
+        for key, title in frames.DESIGNS.items():
+            self.frame_menu.addItem(title, key)
+        self.frame_menu.setToolTip("保留自然原色可单独添加边框。批量导出时，每张照片读取自己的拍摄参数。")
+        self.frame_menu.currentIndexChanged.connect(self._frame_changed)
+        heading.addWidget(self.frame_menu)
+        self.configure = _button(heading, "参数与文字", self._show_fields, "small", True)
+        self.configure.setEnabled(False)
+        self.configure.setToolTip("选好边框后，可单独选择参数，添加地点、署名与题注")
+        self.modes["before"].setToolTip("按住空格快速对照原图")
+        self.space_hint = _label(heading, "按住空格看原图", "muted", fill=True)
         _button(heading, "‹", lambda: self._move_strip(-1), "small")
         _button(heading, "›", lambda: self._move_strip(1), "small")
         self.strip = QScrollArea()
@@ -601,6 +636,7 @@ class ColorLab(QDialog):
         inner = QWidget()
         inner.setObjectName("sliders")
         box = _box(inner, margin=15, gap=7)
+        self._field_editor(box)
         top = _row(box)
         self.heading = _label(top, "AI 推荐", "gold")
         top.addStretch()
@@ -642,6 +678,68 @@ class ColorLab(QDialog):
         _label(box, "风格为原创近似效果，非相机官方配方。", "muted", wrap=True)
         box.addStretch()
         self.panel.setWidget(inner)
+
+    def _field_editor(self, parent):
+        self.field_box = QWidget()
+        self.field_box.hide()
+        parent.addWidget(self.field_box)
+        box = _box(self.field_box, gap=9)
+        heading = _row(box)
+        _label(heading, "边框内容", "gold")
+        heading.addStretch()
+        _button(heading, "全选", lambda: self._check_all(True), "small")
+        _button(heading, "仅文字", lambda: self._check_all(False), "small")
+        _button(heading, "收起", self.configure.click, "small")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(7)
+        grid.setVerticalSpacing(9)
+        box.addLayout(grid)
+        self.toggles = {}
+        for i, (key, title) in enumerate((
+                ("brand", "品牌"), ("camera", "机型"), ("lens", "镜头"), ("focal", "焦距"),
+                ("aperture", "光圈"), ("shutter", "快门"), ("iso", "ISO"), ("date", "日期"))):
+            toggle = QPushButton(title)
+            toggle.setObjectName("small")
+            toggle.setCheckable(True)
+            toggle.setAutoDefault(False)
+            toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+            toggle.setChecked(True)
+            toggle.toggled.connect(self._frame_changed)
+            grid.addWidget(toggle, i // 4, i % 4)
+            self.toggles[key] = toggle
+        self.texts = {}
+        for key, title, placeholder in (("location", "地点", "手动填写拍摄地点"),
+                                        ("author", "署名", "手动填写摄影者名字"),
+                                        ("caption", "题注", "给这组照片写一句话")):
+            line = _row(box)
+            _label(line, title)
+            field = QLineEdit()
+            field.setAccessibleName(title)
+            field.setPlaceholderText(placeholder)
+            field.setMaxLength(90 if key == "caption" else 60)
+            field.textChanged.connect(self._frame_changed)
+            line.addWidget(field, 1)
+            self.texts[key] = field
+        _label(box, "可选填文字。批量导出时文字相同，参数逐张读取。缺失的拍摄参数会跳过。", "muted", wrap=True)
+        _label(box, "", "rule").setFixedHeight(1)
+
+    def _show_fields(self):
+        visible = self.configure.isChecked() and self.frame_menu.currentData() != "none"
+        self.field_box.setVisible(visible)
+        if visible:
+            self.panel.verticalScrollBar().setValue(0)
+            self.show_mode("after")
+
+    def _check_all(self, checked):
+        for button in self.toggles.values():
+            button.blockSignals(True)
+            button.setChecked(checked)
+            button.blockSignals(False)
+        self._frame_changed()
+
+    def _fields(self):
+        return {**{key: control.isChecked() for key, control in self.toggles.items()},
+                **{key: control.text().strip() for key, control in self.texts.items()}}
 
     def _footer(self, root):
         self.progress = QProgressBar()
@@ -686,8 +784,10 @@ class ColorLab(QDialog):
         self.strip.ensureWidgetVisible(self.cards[key], 8, 0)
         self.name_label.setText(self.current["name"])
         self.lesson.setText(self.current["lesson"])
-        self.reference.setText("参考  ·  " + self.current["source"] + "   ↗")
-        self.reference.setToolTip(self.current["url"])
+        reference = "参考  ·  " + self.current["source"]
+        self.reference.setText(self.reference.fontMetrics().elidedText(
+            reference, Qt.TextElideMode.ElideRight, 275) + "  ↗")
+        self.reference.setToolTip(reference + "\n" + self.current["url"])
         self.reference.setVisible(bool(self.current["url"]))
         self._settings(self.current["params"])
         self.learning.setText("移动滑杆，查看对应的调色方法。")
@@ -723,6 +823,15 @@ class ColorLab(QDialog):
             self.learning.setText(_CONTROLS[key][3])
         self._changed()
 
+    def _frame_changed(self):
+        framed = self.frame_menu.currentData() != "none"
+        self.configure.setEnabled(framed)
+        if not framed:
+            self.configure.setChecked(False)
+            self.field_box.hide()
+        self.show_mode("after")
+        self._changed()
+
     def _changed(self):
         if self.viewer.mode == "before":
             self.show_mode("after")
@@ -735,10 +844,18 @@ class ColorLab(QDialog):
             return
         self.rendering = True
         image, params, amount = self.photo, self.grade.copy(), self.strength
-        self.worker.submit("preview", lambda: _image(render(image, params, amount)), self.version)
+        frame, shot, metadata = self.frame_menu.currentData(), self.shot, self.metadata
+        options = self._fields()
+        self.worker.submit("preview", lambda: _preview(image, params, amount, frame, shot, metadata, options),
+                           self.version)
 
     def show_mode(self, mode):
         self.viewer.mode = mode
+        if hasattr(self, "status") and self.photo is not None:
+            if self.frame_menu.currentData() != "none":
+                self.status.setText("边框仅在效果视图和导出文件中显示，分屏可对照调色。")
+            else:
+                self.status.setText("另存为 sRGB JPEG，保留原片和已有文件。")
         self.viewer.setCursor(Qt.CursorShape.SplitHCursor if mode == "split" else Qt.CursorShape.ArrowCursor)
         for key, button in self.modes.items():
             button.setChecked(key == mode)
@@ -767,7 +884,8 @@ class ColorLab(QDialog):
         self.stop.setEnabled(True)
         self.progress.show()
         self._progress(0, len(shots))
-        self.worker.export(shots, self.grade.copy(), self.strength, self.name_label.text(), self.destination)
+        self.worker.export(shots, self.grade.copy(), self.strength, self.name_label.text(),
+                           self.destination, self.frame_menu.currentData(), self._fields())
 
     def _stop(self):
         self.worker.stop.set()
@@ -813,7 +931,7 @@ class ColorLab(QDialog):
             elif error:
                 self.status.setText(f"无法预览 · {error}")
             else:
-                self.viewer.after = result
+                self.viewer.after, self.viewer.framed = result
                 self.viewer.update()
         elif key == "export":
             self._exported(result, error)
@@ -823,15 +941,15 @@ class ColorLab(QDialog):
                 self.status.setText("请关闭调色窗口，重新扫描文件夹。")
                 self.viewer.update()
                 return
-            self.photo = result
-            self.viewer.before = self.viewer.after = _image(result)
+            self.photo, self.metadata = result
+            self.viewer.before = self.viewer.after = _image(self.photo)
             self.viewer.update()
             self._enable(True)
             self.status.setText("另存为 sRGB JPEG，保留原片和已有文件。")
             presets = list(self.presets.values())
-            ai = self.ai
-            self.worker.submit("cards", lambda: _thumbnails(result, presets))
-            self.worker.submit("advice", lambda: _advice(result, ai, presets))
+            ai, photo = self.ai, self.photo
+            self.worker.submit("cards", lambda: _thumbnails(photo, presets))
+            self.worker.submit("advice", lambda: _advice(photo, ai, presets))
         elif key == "cards" and result:
             for identifier, image in result.items():
                 pix = QPixmap.fromImage(image).scaled(
@@ -854,13 +972,24 @@ class ColorLab(QDialog):
                 button.show()
             self.correct.setEnabled(True)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "space_hint"):
+            self.space_hint.setVisible(self.width() >= 950)
+
     def _hold(self, event, pressed):
-        if event.key() != Qt.Key.Key_Space:
+        if event.key() != Qt.Key.Key_Space or self.exporting:
             return False
         if not event.isAutoRepeat():
             self.viewer.held = pressed
             self.viewer.update()
         return True
+
+    def eventFilter(self, target, event):
+        if not isinstance(target, QLineEdit) and event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            if self._hold(event, event.type() == QEvent.Type.KeyPress):
+                return True
+        return super().eventFilter(target, event)
 
     def keyPressEvent(self, event):
         if not self._hold(event, True):

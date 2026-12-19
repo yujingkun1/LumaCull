@@ -255,6 +255,36 @@ def _raw_headers(path: Path) -> tuple[dict, list[tuple[int, int, int, int]]]:
     tags, previews = {}, []
     with path.open("rb") as f:
         header = f.read(8)
+        if header == b"FUJIFILM":
+            # RAF starts with a big-endian offset and length for the EXIF-bearing JPEG.
+            f.seek(84)
+            pair = f.read(8)
+            if len(pair) == 8:
+                offset, length = struct.unpack(">II", pair)
+                if 96 <= offset and 128 <= length <= 48 << 20 and offset + length <= os.fstat(f.fileno()).st_size:
+                    f.seek(offset)
+                    with Image.open(io.BytesIO(f.read(min(length, 256 << 10)))) as im:
+                        exif = im.getexif()
+                        tags.update(exif)
+                        tags.update(exif.get_ifd(34665))
+                        previews.append((offset, length, im.width, im.height))
+                        tags[256], tags[257] = im.size
+            return tags, previews
+        if header[4:] == b"ftyp":
+            # CR3 holds separate TIFF blocks for the camera IFD and exposure IFD.
+            f.seek(0)
+            block = f.read(256 << 10)
+            for name in (b"CMT1", b"CMT2"):
+                i = block.find(name)
+                if i < 4:
+                    continue
+                length = int.from_bytes(block[i-4:i], "big")
+                if 16 <= length <= len(block) - i + 4:
+                    with suppress(OSError, ValueError, SyntaxError, TypeError, struct.error):
+                        exif = Image.Exif()
+                        exif.load(block[i+4:i+length-4])
+                        tags.update({key: exif[key] for key in _TIFF_TAGS if key in exif})
+            return tags, previews
         if header[:4] not in (b"II*\x00", b"MM\x00*"):
             return {}, []
         endian = "<" if header[:2] == b"II" else ">"
@@ -435,65 +465,76 @@ def _capture_day(value, fallback: str) -> str:
     return fallback
 
 
-def _details(tags: dict) -> str:
-    pieces = []
-    if tags.get(_LENS):
-        pieces.append(str(tags[_LENS]).strip())
+def _parameters(tags: dict) -> dict[str, str]:
+    def text(tag: int) -> str:
+        value = tags.get(tag) or ""
+        if isinstance(value, bytes):
+            value = value.decode("utf-8", "replace")
+        cleaned = str(value).strip("\0 \t\n\r")
+        return cleaned if cleaned.strip("-—_ ") else ""
+
+    parts = dict(make=text(_MAKE), model=text(_MODEL), lens=text(_LENS), focal="", aperture="",
+                 shutter="", iso="", capture_date="")
     for tag in (_FOCAL, _FNUMBER, _EXPOSURE, _ISO):
         with suppress(ValueError, TypeError, OverflowError, ZeroDivisionError):
             n = float(tags.get(tag))
             if not math.isfinite(n) or n <= 0:
                 continue
             if tag == _FOCAL:
-                pieces.append(f"{n:g} mm")
+                parts["focal"] = f"{n:g} mm"
             elif tag == _FNUMBER:
-                pieces.append(f"f/{n:g}")
+                parts["aperture"] = f"f/{n:g}"
             elif tag == _EXPOSURE:
-                pieces.append(f"1/{round(1/n)} s" if n < 0.5 else f"{n:g} s")
+                parts["shutter"] = f"1/{round(1/n)} s" if n < 0.5 else f"{n:g} s"
             else:
-                pieces.append(f"ISO {int(n)}")
-    return "  ·  ".join(pieces)
+                parts["iso"] = f"ISO {int(n)}"
+    for field in (_CAPTURE, _DIGITIZED, _TIME):
+        day = _capture_day(text(field), "")
+        if day:
+            parts["capture_date"] = day
+            break
+    parts["camera"] = parts["model"] or parts["make"]
+    parts["details"] = "  ·  ".join(parts[k] for k in ("lens", "focal", "aperture", "shutter", "iso") if parts[k])
+    return parts
 
 
 def metadata(shot: Shot) -> dict:
-    result = dict(date=shot.date, camera="", details="", duration=0.0, width=0, height=0)
     path = shot.files[0]
-    if shot.kind == "video":
-        try:
-            result["width"], result["height"], result["duration"] = _video(path, None)
-        except (ValueError, OSError, OverflowError):
-            pass
-        return result
-
     tags = {}
     width = height = 0
-    if shot.raw is not None:
-        with suppress(OSError, ValueError):
-            tags, _ = _raw_headers(shot.raw)
-            width, height = tags.get(256, 0), tags.get(257, 0)
-    if path != shot.raw:
+    duration = 0.0
+    if shot.kind == "video":
+        with suppress(ValueError, OSError, OverflowError):
+            width, height, duration = _video(path, None)
+    elif path != shot.raw:
         with suppress(ValueError, OSError, TypeError, SyntaxError):
             with Image.open(path) as image:
                 width, height = image.size
                 exif = image.getexif()
                 tags.update(exif)
                 tags.update(exif.get_ifd(34665))
-    if not width and shot.raw is not None:
-        import rawpy
-        with suppress(OSError, rawpy.LibRawError):
-            with shot.raw.open("rb") as f, rawpy.imread(f) as raw:
-                width, height = raw.sizes.width, raw.sizes.height
-                tags.setdefault(_ORIENTATION, {5: 8, 6: 6}.get(raw.sizes.flip, 1))
+    if shot.raw is not None:
+        # Most paired JPEGs already have complete EXIF. Avoid the second disk read.
+        required = (_CAPTURE, _MODEL, _MAKE, _FOCAL, _FNUMBER, _ISO, _EXPOSURE, _LENS)
+        if not width or not all(tags.get(key) for key in required):
+            with suppress(OSError, ValueError):
+                raw_tags, _ = _raw_headers(shot.raw)
+                if not width:
+                    width, height = raw_tags.get(256, 0), raw_tags.get(257, 0)
+                for key, value in raw_tags.items():
+                    if not tags.get(key):
+                        tags[key] = value
+        if not width:
+            import rawpy
+            with suppress(OSError, rawpy.LibRawError):
+                with shot.raw.open("rb") as f, rawpy.imread(f) as raw:
+                    width, height = raw.sizes.width, raw.sizes.height
+                    tags.setdefault(_ORIENTATION, {5: 8, 6: 6}.get(raw.sizes.flip, 1))
     if tags.get(_ORIENTATION) in (5, 6, 7, 8):
         width, height = height, width
-    for field in (_CAPTURE, _DIGITIZED, _TIME):
-        day = _capture_day(tags.get(field), "")
-        if day:
-            result["date"] = day
-            break
-    result.update(width=width, height=height, camera=str(tags.get(_MODEL) or tags.get(_MAKE) or "").strip(),
-                  details=_details(tags))
-    return result
+    parameters = _parameters(tags)
+    return dict(date=parameters["capture_date"] or shot.date, duration=duration, width=width, height=height,
+                **parameters)
 
 
 # Filesystem transactions. File IDs, timestamps, root and non-link ancestry are checked
