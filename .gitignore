@@ -7,3 +7,9 @@ dist/
 *.log
 *.sqlite*
 *.app/
+
+__pycache__/
+*.pyc
+windows/build/
+windows/dist/
+.venv/
