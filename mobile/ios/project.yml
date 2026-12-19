@@ -1,0 +1,34 @@
+name: LumaCullMobile
+options:
+  deploymentTarget:
+    iOS: '16.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    MARKETING_VERSION: 1.3.0
+    CURRENT_PROJECT_VERSION: '130'
+    TARGETED_DEVICE_FAMILY: '1,2'
+targets:
+  LumaCullMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: ../web
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lumacull.mobile
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 拾光
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: 用于选择希望筛选和处理的照片与视频。
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: 通过分享菜单将处理后的照片副本写入相册。
+        INFOPLIST_KEY_NSCameraUsageDescription: 在选择素材时使用相机拍照。
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: 在选择素材时通过相机录制有声视频。

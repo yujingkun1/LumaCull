@@ -21,3 +21,52 @@ jobs:
       - name: Assemble Android app
         working-directory: mobile/android
         run: ./gradlew --no-daemon assembleDebug
+      - name: Compile installable and instrumentation targets
+        working-directory: mobile/android
+        run: ./gradlew assembleRelease assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-unsigned
+          path: mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+      - name: Enable accelerated emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: mobile/android
+          script: ./gradlew connectedDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-reports
+          path: mobile/android/app/build/reports/androidTests/
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build iOS and bundle the Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          ./mobile/ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-native
+          path: mobile/ios/build/LumaCull-iOS.zip
+          if-no-files-found: error
+      - name: Run offline UI and export handshake on iPhone Simulator
+        run: ./mobile/ios/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshot
+          path: mobile/ios/build/ios.png
