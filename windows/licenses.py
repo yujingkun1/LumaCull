@@ -11,7 +11,7 @@ for name in packages:
     dist = metadata.distribution(name)
     folder = target / name
     folder.mkdir(exist_ok=True)
-    (folder / "metadata.txt").write_text(str(dist.metadata), encoding="utf8")
+    (folder / "metadata.txt").write_text(dist.read_text("METADATA") or f"{name} {dist.version}", encoding="utf8")
     for i, entry in enumerate(dist.files or []):
         if entry.name.lower().startswith(("license", "copying", "notice", "copyright")):
             source = Path(dist.locate_file(entry))
