@@ -186,6 +186,46 @@ def file_size(count):
     return f"{count:.1f} TB"
 
 
+def write_ratings(rows, root, destination, completed, ratings):
+    """Write only beside successfully exported RAW copies. Never replace sidecars."""
+    eligible = set(completed)
+    count, skipped = 0, []
+    if not eligible or not ratings:
+        return count, skipped
+    try:
+        source, target = engine._root(root), engine._root(destination)
+        if source.samefile(target):
+            raise ValueError("原目录与导出目录相同")
+    except (OSError, ValueError) as error:
+        return 0, [f"无法创建 XMP，{error}"]
+    for shot in rows:
+        stars = ratings.get(shot.id, 0)
+        if shot.id not in eligible or not shot.raw or stars not in range(1, 6):
+            continue
+        try:
+            relative = shot.raw.relative_to(source)
+            folder = engine._descend(target, relative.parts[:-1])
+            copy = folder / shot.raw.name
+            engine._stamp(copy.lstat())  # Reject links and Windows reparse points.
+            if copy.samefile(shot.raw) or copy.stat().st_size != shot.raw.stat().st_size:
+                raise ValueError("无法确认导出副本")
+            xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                   '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+                   '  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+                   '    <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+                   f'xmp:Rating="{stars}"/>\n  </rdf:RDF>\n</x:xmpmeta>\n')
+            if os.path.lexists(copy.with_suffix(".XMP")):
+                raise FileExistsError()
+            with copy.with_suffix(".xmp").open("xb") as stream:
+                stream.write(xml.encode("utf-8"))
+            count += 1
+        except FileExistsError:
+            skipped.append(f"{shot.name}  ·  XMP 已存在，未覆盖")
+        except (ValueError, OSError) as error:
+            skipped.append(f"{shot.name}  ·  未写入 XMP，{error}")
+    return count, skipped
+
+
 class Catalog:
     """Flags are committed immediately. Bulky, reconstructible metadata is written in batches."""
     def __init__(self, directory):
@@ -1674,13 +1714,13 @@ class Window(QMainWindow):
             # If a filter hides the keeper, or it's already rejected, protect the entire group.
             if group[0] not in self.pos or self.marks.get(group[0], (0, 0))[0] == -1:
                 continue
-            keys.extend(key for key in group[1:] if key in self.pos and self.marks.get(key, (0, 0))[0] == 0)
+            keys.extend(key for key in group[1:] if key in self.pos and self.marks.get(key, (0, 0)) == (0, 0))
         return keys
 
     def mark_similar(self):
         candidates = self.suggested()
         if candidates and QMessageBox.question(
-                self, NAME, f"把 {len(candidates)} 张相似照片标为待删？\n每组优选、已保留和筛选之外的照片均不更改。此操作不会移动文件。",
+                self, NAME, f"把 {len(candidates)} 张相似照片标为待删？\n每组优选、已保留、有星级和筛选之外的照片均不更改。此操作不会移动文件。",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes:
             self.mark(-1, keys=candidates)
@@ -1734,12 +1774,28 @@ class Window(QMainWindow):
         menu = QMenu(self)
         choices = [("当前选择", [self.items[k] for k in self.selected if k in self.items]),
                    ("全部已保留", [s for s in self.shots if self.marks.get(s.id, (0, 0))[0] == 1]),
-                   ("当前筛选结果", [self.items[k] for k in self.pos])]
+                   ("当前筛选结果（不含待删）", [self.items[k] for k in self.pos if self.marks.get(k, (0, 0))[0] != -1])]
         for name, rows in choices:
             option = menu.addAction(f"{name}    {len(rows):,}")
             option.setEnabled(bool(rows))
             option.triggered.connect(lambda _=False, shots=rows: self.export(shots))
+        menu.addSeparator()
+        lightroom = menu.addAction("复制 Lightroom 文件名列表    Ctrl+Shift+C")
+        lightroom.setEnabled(bool(self.selected))
+        lightroom.triggered.connect(self.copy_stems)
+        xmp = menu.addAction("导出时附带 RAW 星级 XMP")
+        xmp.setCheckable(True)
+        xmp.setChecked(self.db.read("xmp", False))
+        xmp.setToolTip("只在有星级的 RAW 副本旁新建 .xmp，遇到同名文件自动跳过")
+        menu.setToolTipsVisible(True)
+        xmp.toggled.connect(lambda checked: self.db.set("xmp", checked))
         menu.exec(self.export_button.mapToGlobal(QPoint(0, self.export_button.height())))
+
+    def copy_stems(self):
+        names = list(dict.fromkeys(s.name for s in self.shots if s.id in self.selected))
+        if names:
+            QApplication.clipboard().setText(", ".join(names))
+            self.notify(f"已复制 {len(names):,} 个文件名（不含扩展名），可粘贴到 Lightroom 的文件名筛选。")
 
     def export(self, rows):
         directory = QFileDialog.getExistingDirectory(self, f"复制 {len(rows)} 条素材，保留配对和目录结构")
@@ -1760,6 +1816,9 @@ class Window(QMainWindow):
         task = "导出" if destination else "移到回收站"
         self.notify(f"正在{task}…")
         epoch, root = self.epoch, self.root
+        ratings = {}
+        if destination and self.db.read("xmp", False):
+            ratings = {s.id: self.marks.get(s.id, (0, 0))[1] for s in rows if s.raw}
 
         def progress(n):
             if n % 10 == 0:
@@ -1767,8 +1826,11 @@ class Window(QMainWindow):
 
         def run():
             if destination:
-                return engine.export(rows, root, destination, progress)
-            return engine.trash(rows, root, progress)
+                done, failures = engine.export(rows, root, destination, progress)
+                sidecars, warnings = write_ratings(rows, root, destination, done, ratings)
+                return done, failures, sidecars, warnings
+            done, failures = engine.trash(rows, root, progress)
+            return done, failures, 0, []
 
         def ready(result, error):
             self.io = False
@@ -1776,7 +1838,7 @@ class Window(QMainWindow):
                 self.update_labels()
                 self.warn(f"{task}失败\n{error}")
                 return
-            done, failures = result
+            done, failures, sidecars, warnings = result
             if not destination and done:
                 removed = set(done)
                 self.shots = [s for s in self.shots if s.id not in removed]
@@ -1791,7 +1853,10 @@ class Window(QMainWindow):
                 self.refresh()
             self.update_labels()
             summary = f"{task}完成   ·   成功 {len(done):,} 条   ·   跳过 {len(failures):,} 条"
+            if ratings:
+                summary += f"   ·   新建 {sidecars} 个 XMP"
             self.notify(summary)
+            failures = failures + warnings
             if failures:
                 self.warn(summary + "\n" + "\n".join(str(x) for x in failures[:8]))
 
@@ -1911,6 +1976,7 @@ class Window(QMainWindow):
             ratings.addAction("★" * score or "清除星级", lambda _=False, s=score: self.mark(stars=s))
         menu.addSeparator()
         menu.addAction("打开所在文件夹", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(item.files[0].parent))))
+        menu.addAction("复制 Lightroom 文件名列表", self.copy_stems)
         menu.addAction("复制所选文件名", lambda: QApplication.clipboard().setText(
             "\n".join(file.name for s in self.shots if s.id in self.selected for file in s.files)))
         menu.exec(point)
@@ -1987,6 +2053,7 @@ class Window(QMainWindow):
                 ("P / X / U", "保留 / 标记待删 / 清除标记"),
                 ("1 – 5 / 0", "星级 / 清除星级"), ("Ctrl + Z", "撤销标记或星级"), ("E", "打开照片调色面板"),
                 ("Shift / Ctrl + 单击", "连续选择 / 逐个选择"), ("Ctrl + A", "选择当前筛选结果"),
+                ("Ctrl + Shift + C", "复制 Lightroom 文件名列表"),
                 ("C / Z", "并排对比 / 原始尺寸"), ("S / M", "幻灯播放 / 视频静音"),
                 ("F 或 F11 / Esc", "切换全屏 / 返回网格")]
         for key, description in keys:
@@ -2019,6 +2086,8 @@ class Window(QMainWindow):
                 self.choose()
             elif key == Qt.Key.Key_Z:
                 self.undo_mark()
+            elif key == Qt.Key.Key_C and modifiers & Qt.KeyboardModifier.ShiftModifier:
+                self.copy_stems()
             elif key == Qt.Key.Key_A and not self.viewing:
                 self.selected = set(self.pos)
                 self.update_current()
@@ -2164,18 +2233,39 @@ def smoke(app, window):
     presets = colorlab.looks()
     guide = colorlab.guide(Image.fromarray(pixels), window.analyses[pair.id], presets)
     check(len(guide.ids) == 3 and len(guide.histogram) == 64, "color guidance")
+    import frames
+    framed = frames.render(Image.fromarray(pixels), "signature", pair, window.info[pair.id],
+                           fields={"caption": "拾光", "location": "上海", "author": "Test"})
+    check(framed.height > 240 and framed.width == 360, "frame compositor")
     check(colorlab.render(Image.fromarray(pixels), guide.suggestion).size == (360, 240), "color preview")
     window.shelf("top")
     window.limit.setValue(1)
     check(len(window.pos) == 1, "top N")
     window.shelf("similar")
-    check(len(window.suggested()) == 1, "duplicate recommendations")
+    check(len(window.groups) == 1, "duplicate grouping")
+    check(pair.id not in window.suggested(), "star protection")
+    window.db.set("xmp", True)
     window.process([pair], dst)
     wait(lambda: not window.io, "export")
     check(all((dst / f.name).exists() for f in pair.files), "paired export")
+    sidecar = dst / "DSC_2.xmp"
+    check('xmp:Rating="4"' in sidecar.read_text(encoding="utf-8"), "XMP rating")
+    check(not (folder / sidecar.name).exists(), "no original sidecars")
+    count, issues = write_ratings([pair], folder, dst, [pair.id], {pair.id: 1})
+    check(count == 0 and bool(issues) and 'xmp:Rating="4"' in sidecar.read_text(encoding="utf-8"), "XMP collision")
     window.open(folder)
     wait(lambda: not window.scanning and not window.grouping, "reopen")
     check(window.marks.get(pair.id) == (0, 4) and len(window.analyses) == 2, "persistent ratings and AI")
+    if os.name == "nt" and os.getenv("LUMACULL_TEST_RECYCLE") == "1":
+        # Exercise the frozen COM dependencies and worker on the disposable pair only.
+        check(folder.parent == Path(_test_root.name), "isolated smoke profile")
+        window.mark(-1, keys=[pair.id])
+        window.review()
+        check(list(window.pos) == [pair.id], "exact trash review")
+        window.process([pair])
+        wait(lambda: not window.io and not window.grouping, "Windows recycle")
+        check(pair.id not in window.items and not any(p.exists() for p in pair.files), "paired recycle")
+        check((folder / "DSC_10.JPG").exists() and sidecar.exists(), "exclude unrelated files")
     check(not window.errors, str(window.errors))
     return 0
 

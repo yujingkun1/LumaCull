@@ -126,9 +126,96 @@ struct ColorTests {
         #expect(try Data(contentsOf: jpeg) == sourceData)
         #expect(try Data(contentsOf: raw) == Data("raw".utf8))
         #expect(try fm.contentsOfDirectory(atPath: folder.path).count == 4)
+        let framed = try await Grading.save(pair, grade: grade, strength: 1, name: "相机签名", into: folder,
+                                             frame: .signature, fields: FrameFields(caption: "日常"))
+        let framedSource = try #require(CGImageSourceCreateWithURL(framed as CFURL, nil))
+        let framedImage = try #require(CGImageSourceCreateImageAtIndex(framedSource, 0, nil))
+        #expect(framedImage.width == 120)
+        #expect(framedImage.height == 180 + 13 + 7)
         try Data("changed".utf8).write(to: jpeg)
         await #expect(throws: (any Error).self) {
             try await Grading.save(pair, grade: grade, strength: 1, name: "stale", into: folder)
         }
+    }
+}
+
+@Suite("Photo frames")
+struct FrameTests {
+    private var item: Asset {
+        let file = DiskFile(url: URL(fileURLWithPath: "/synthetic/test.jpg"), bytes: 16,
+                            modified: .distantPast, inode: 1, device: 1)
+        return Asset(id: "frame-test", kind: .photo, files: [file], rawURL: nil, date: .distantPast)
+    }
+
+    private var info: MediaInfo {
+        MediaInfo(captureDate: Date(timeIntervalSince1970: 1_700_000_000), width: 1000, height: 650,
+                  make: "NIKON CORPORATION", camera: "NIKON Z 8", lens: "NIKKOR Z 14-24mm f/2.8 S",
+                  exposure: "24 mm  ·  ƒ/8.0  ·  1/80 s  ·  ISO 64")
+    }
+
+    private func source() throws -> CGImage {
+        let bitmap = try colorBitmap(width: 1000, height: 650)
+        bitmap.setFillColor(red: 0.19, green: 0.5, blue: 0.83, alpha: 1)
+        bitmap.fill(CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height))
+        return try #require(bitmap.makeImage())
+    }
+
+    @Test("All eight designs retain the picture and add a dedicated custom text band")
+    func designs() throws {
+        let image = try source()
+        let custom = FrameFields(location: "杭州 · 西湖", author: "摄影署名", caption: String(repeating: "人与自然", count: 100))
+        let off = try Matting.render(image, frame: .none, asset: item, info: info, fields: custom)
+        #expect(off === image)
+        var dimensions: Set<String> = []
+        for frame in FrameDesign.allCases where frame != .none {
+            let plain = try Matting.render(image, frame: frame, asset: item, info: info)
+            let mounted = try Matting.render(image, frame: frame, asset: item, info: info, fields: custom)
+            #expect(plain.width >= image.width && plain.height >= image.height)
+            #expect(plain.width == mounted.width)
+            #expect(mounted.height == plain.height + 58)
+            let patch = try #require(mounted.cropping(to: CGRect(x: 450, y: 300, width: 50, height: 50)))
+            let rgb = try channels(patch)
+            #expect(abs(rgb[0] - 48) <= 2)
+            #expect(abs(rgb[1] - 128) <= 2)
+            #expect(abs(rgb[2] - 212) <= 2)
+            dimensions.insert("\(plain.width)×\(plain.height)")
+        }
+        #expect(dimensions.count == 8)
+    }
+
+    @Test("Each metadata switch and custom string affects the rendered text")
+    func fields() throws {
+        let image = try source()
+        let custom = FrameFields(location: "杭州", author: "署名", caption: "日落")
+        func raster(_ fields: FrameFields, _ metadata: MediaInfo) throws -> Data {
+            let result = try Matting.render(image, frame: .signature, asset: item, info: metadata, fields: fields)
+            let data = try #require(result.dataProvider?.data)
+            return data as Data
+        }
+        let reference = try raster(custom, info)
+        let switches: [WritableKeyPath<FrameFields, Bool>] = [
+            \.brand, \.camera, \.lens, \.focal, \.aperture, \.shutter, \.iso, \.date
+        ]
+        for path in switches {
+            var disabled = custom
+            disabled[keyPath: path] = false
+            let changed = try raster(disabled, info) != reference
+            #expect(changed)
+        }
+        for path in [\FrameFields.location, \.author, \.caption] {
+            var edited = custom
+            edited[keyPath: path] = "other"
+            let changed = try raster(edited, info) != reference
+            #expect(changed)
+        }
+        let blank = FrameFields(brand: false, camera: false, lens: false, focal: false,
+                                aperture: false, shutter: false, iso: false, date: false)
+        let hidden = try raster(blank, info)
+        let absent = try raster(FrameFields(), MediaInfo())
+        let identical = hidden == absent
+        #expect(identical)
+        let unknown = try raster(FrameFields(), MediaInfo(lens: "Sony 0mm F0.0"))
+        let suppressed = unknown == absent
+        #expect(suppressed)
     }
 }

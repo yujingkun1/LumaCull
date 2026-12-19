@@ -92,7 +92,7 @@ struct ColorDesk: View {
     private var top: some View {
         HStack(spacing:12) {
             Glyph("xmark","关闭  Esc") { s.dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
-            Text("轻调色").font(.system(size:16,weight:.semibold))
+            Text("调色与边框").font(.system(size:16,weight:.semibold))
             Text(asset.url.lastPathComponent).lineLimit(1).truncationMode(.middle).mono().foregroundStyle(Palette.muted)
             Spacer()
             Picker("前后对比",selection:$mode) {
@@ -233,7 +233,10 @@ struct ColorDesk: View {
             HStack {
                 Text("边框内容").font(.system(size:15, weight:.semibold))
                 Spacer()
-                Button("恢复默认") { fields = FrameFields() }.buttonStyle(.borderless)
+                Button("仅文字") {
+                    fields = FrameFields(brand:false,camera:false,lens:false,focal:false,aperture:false,shutter:false,iso:false,date:false,location:fields.location,author:fields.author,caption:fields.caption)
+                }.buttonStyle(.borderless)
+                Button("全选") { fields = FrameFields(location:fields.location,author:fields.author,caption:fields.caption) }.buttonStyle(.borderless)
             }
             LazyVGrid(columns:[GridItem(.flexible(),alignment:.leading),GridItem(.flexible(),alignment:.leading)],spacing:11) {
                 Toggle("相机品牌",isOn:$fields.brand)
@@ -319,6 +322,7 @@ struct ColorDesk: View {
             guard let cg = await Preview.image(asset,maxPixel:1700),!Task.isCancelled else { message = "当前格式不可预览"; return }
             source = cg
             info = await metadata
+            if frame != .none { render() }
             let known = s.entries[asset.id]?.analysis
             let thumbnail = await Preview.image(asset,maxPixel:512) ?? cg
             let hints = Task.detached(priority:.userInitiated) {

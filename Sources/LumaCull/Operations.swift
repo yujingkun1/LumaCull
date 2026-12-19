@@ -261,6 +261,7 @@ extension Studio {
         for group in groups {
             let available = group.ids.filter { matches.index[$0] != nil && entries[$0]?.mark.flag != .reject }
             let keeper = available.first { entries[$0]?.mark.flag == .pick } ?? available.first
+            guard available.count >= 2 else { continue }
             for id in available where id != keeper && entries[id]?.mark.flag != .pick && (entries[id]?.mark.stars ?? 0) == 0 {
                 ids.insert(id)
             }
@@ -278,7 +279,7 @@ extension Studio {
         update()
     }
     func confirmTrash() {
-        guard !blocked, let root, !pending.isEmpty, filters.shelf == .rejected,
+        guard panel == .trash, !blocked, let root, !pending.isEmpty, filters.shelf == .rejected,
               pending.allSatisfy({ entries[$0.id]?.mark.flag == .reject && matches.index[$0.id] != nil }) else {
             panel = nil; toast("待删除列表有变动，请重新复核"); return
         }

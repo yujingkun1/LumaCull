@@ -105,13 +105,13 @@ struct Browser: View {
                 Toggle("每个场景限一张",isOn:s.filterBinding(\.uniqueScenes)).toggleStyle(.checkbox)
                 Spacer()
                 Button("保留本页 \(s.matches.count) 张") { s.changeMarks(Set(s.matches.photos.map(\.id))) { $0.flag = .pick } }
-                    .buttonStyle(ActionStyle(fill:Palette.gold.opacity(0.12),ink:Palette.gold)).disabled(s.matches.count == 0)
+                    .buttonStyle(ActionStyle(fill:Palette.gold.opacity(0.12),ink:Palette.gold)).disabled(s.matches.count == 0 || s.aiWorking || s.aiPhase != nil || (filter.hasDates && s.indexing))
             } else if filter.shelf == .similar {
                 Text("按组排列").fontWeight(.medium)
                 Text("每组建议保留一张，跳过已有星级与保留标记").foregroundStyle(Palette.muted).lineLimit(1)
                 Spacer()
                 Button("标记建议删除项") { s.markSuggestions() }
-                    .buttonStyle(ActionStyle(fill:Palette.red.opacity(0.11),ink:Palette.red)).disabled(s.matches.count == 0)
+                    .buttonStyle(ActionStyle(fill:Palette.red.opacity(0.11),ink:Palette.red)).disabled(s.matches.count == 0 || s.aiWorking || s.aiPhase != nil)
             } else if filter.shelf == .person {
                 Menu {
                     ForEach(s.people,id:\.id) { person in

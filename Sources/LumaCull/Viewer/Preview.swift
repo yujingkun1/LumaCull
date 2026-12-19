@@ -199,6 +199,9 @@ enum Preview {
             info.make = info.make ?? clean(tiff[kCGImagePropertyTIFFMake])
             info.camera = info.camera ?? clean(tiff[kCGImagePropertyTIFFModel])
             info.lens = info.lens ?? clean(exif[kCGImagePropertyExifLensModel]) ?? clean(aux?[kCGImagePropertyExifAuxLensModel])
+            if info.lens?.range(of:#"(?i)(?:^|\s)0(?:\.0+)?\s*mm\b|manual lens no cpu|unknown lens|^n/?a$"#,options:.regularExpression) != nil {
+                info.lens = nil
+            }
             info.exposure = info.exposure ?? exposure(exif)
             let original = date(exif[kCGImagePropertyExifDateTimeOriginal],
                                 offset: exif[kCGImagePropertyExifOffsetTimeOriginal],
@@ -252,7 +255,10 @@ enum Preview {
         if let time = number(kCGImagePropertyExifExposureTime) {
             values.append(time < 0.5 ? String(format: "1/%.0f s", 1 / time) : String(format: "%g s", time))
         }
-        if let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first {
+        let ratings = (exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first
+        let isoValue = (exif[kCGImagePropertyExifISOSpeed] as? NSNumber) ?? ratings
+            ?? (exif[kCGImagePropertyExifRecommendedExposureIndex] as? NSNumber)
+        if let iso = isoValue, iso.intValue > 0 {
             values.append("ISO \(iso.intValue)")
         }
         return values.isEmpty ? nil : values.joined(separator: "  ·  ")

@@ -99,7 +99,7 @@ struct RootView: View {
                 Glyph("arrow.clockwise","重新扫描  ⌘R") { s.open(folder,preserve:true) }
                 Button { s.openPanel() } label: { Label("打开文件夹",systemImage:"folder.badge.plus") }
                     .buttonStyle(ActionStyle(fill:Color.white.opacity(0.065))).help("⌘O")
-                Button { s.openColor() } label: { Label("轻调色",systemImage:"camera.filters") }
+                Button { s.openColor() } label: { Label("调色与边框",systemImage:"camera.filters") }
                     .buttonStyle(ActionStyle(fill:Color.white.opacity(0.07),ink:Palette.gold)).disabled(s.current == nil || s.active == .video && s.selection.count <= 1).help("预览风格与学习调色  E")
                 Button { s.show(.export) } label: { Label("复制原片",systemImage:"square.and.arrow.up") }
                     .buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base)).disabled(s.assets.isEmpty).help("⌘E")

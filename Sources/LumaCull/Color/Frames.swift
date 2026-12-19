@@ -142,7 +142,11 @@ private struct FrameText {
             }
         }
         if !fields.brand { word = ""; accent = 0x887F71 }
-        if fields.lens { lens = clean(info.lens) }
+        if fields.lens {
+            let candidate = clean(info.lens)
+            let missing = #"(?i)(?:^|\s)0(?:\.0+)?\s*mm\b|manual lens no cpu|unknown lens|^n/?a$"#
+            if candidate.range(of: missing, options: .regularExpression) == nil { lens = candidate }
+        }
         for token in (info.exposure ?? "").components(separatedBy: "·") {
             let value = clean(token)
             let key = value.lowercased()

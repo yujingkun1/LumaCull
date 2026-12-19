@@ -38,6 +38,8 @@ jobs:
         if: ${{ !inputs.tests_only }}
         run: python app.py --smoke-test
       - name: Freeze, test packaged executable and archive
+        env:
+          LUMACULL_TEST_RECYCLE: '1'
         if: ${{ !inputs.tests_only }}
         run: |
           python licenses.py
