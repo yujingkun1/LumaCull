@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name LumaCull --icon LumaCull.ico --add-data 'LumaCull.ico:.' --add-data 'models:models' --collect-all rawpy --collect-all pillow_heif --hidden-import win32com.shell.shell --hidden-import win32com.shell.shellcon --hidden-import win32com.server.exception --hidden-import win32com.server.util --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32timezone --exclude-module tkinter --exclude-module matplotlib --exclude-module scipy --exclude-module torch --exclude-module pandas app.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name LumaCull --icon LumaCull.ico --add-data 'LumaCull.ico:.' --add-data 'models:models' --collect-all rawpy --collect-all pillow_heif --hidden-import win32com.shell.shell --hidden-import win32com.shell.shellcon --hidden-import win32com.server.policy --hidden-import win32com.server.exception --hidden-import win32com.server.util --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32timezone --exclude-module tkinter --exclude-module matplotlib --exclude-module scipy --exclude-module torch --exclude-module pandas app.py
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 Copy-Item 'README.txt' 'dist/LumaCull/'
 Copy-Item 'licenses' 'dist/LumaCull/licenses' -Recurse -Force
