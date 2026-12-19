@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">拾光</string>
+    <style name="LumaTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#141517</item>
+        <item name="android:colorAccent">#FABA60</item>
+        <item name="android:statusBarColor">#141517</item>
+        <item name="android:navigationBarColor">#141517</item>
+    </style>
+</resources>

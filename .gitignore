@@ -16,3 +16,13 @@ windows/dist/
 windows/licenses/
 windows/*.zip
 windows/*.spec
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/**/build/
+mobile/ios/build/
+mobile/ios/*.xcodeproj/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+node_modules/
