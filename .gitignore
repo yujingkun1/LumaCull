@@ -13,3 +13,6 @@ __pycache__/
 windows/build/
 windows/dist/
 .venv/
+windows/licenses/
+windows/*.zip
+windows/*.spec

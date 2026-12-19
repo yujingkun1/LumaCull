@@ -1,0 +1,53 @@
+name: Windows desktop
+on:
+  workflow_dispatch:
+    inputs:
+      tests_only:
+        type: boolean
+        default: false
+        description: Test engine and vision only
+  push:
+    tags: ['v1.*', 'v2.*']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: windows
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: windows/requirements.txt
+      - name: Install locked runtime
+        run: python -m pip install --disable-pip-version-check -r requirements.txt pyinstaller==6.16.0
+      - name: Test offline models and file safety on disposable data
+        env:
+          LUMACULL_TEST_RECYCLE: '1'
+          PYTHONUTF8: '1'
+        run: python -m unittest discover -v
+      - name: Test UI from source
+        if: ${{ !inputs.tests_only }}
+        run: python app.py --smoke-test
+      - name: Freeze, test packaged executable and archive
+        if: ${{ !inputs.tests_only }}
+        run: |
+          python licenses.py
+          if ($LASTEXITCODE -ne 0) { throw 'License extraction failed' }
+          ./build.ps1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.tests_only }}
+        with:
+          name: LumaCull-Windows-x64
+          path: windows/LumaCull-Windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
