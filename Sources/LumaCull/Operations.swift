@@ -60,7 +60,7 @@ extension Studio {
         recents.removeAll { $0 == folder.path }
         recents.insert(folder.path, at:0)
         recents = Array(recents.prefix(8))
-        UserDefaults.standard.set(recents,forKey:"recent")
+        Preferences.store.set(recents,forKey:"recent")
         assets = list
         byID = Dictionary(uniqueKeysWithValues: list.map { ($0.id,$0) })
         entries = saved
@@ -197,7 +197,8 @@ extension Studio {
         let token = generation
         aiPhase = "正在整理场景与人物"
         let items: [(String,Analysis,Date)] = assets.compactMap { a in
-            guard let e = entries[a.id], let analysis = e.analysis else { return nil }
+            guard let e = entries[a.id], var analysis = e.analysis else { return nil }
+            analysis.score = e.score
             return (a.id,analysis,e.info?.captureDate ?? a.date)
         }
         update()
@@ -292,8 +293,9 @@ extension Studio {
         guard !blocked, let root, !pending.isEmpty else { return }
         let items = pending
         pending = []
+        let ratings = includeXMP ? Dictionary(uniqueKeysWithValues:items.map { ($0.id,entries[$0.id]?.mark.stars ?? 0) }) : [:]
         performIO(label:"复制原片", items:items.count, operation:.export) { progress in
-            LibraryIO.export(items,root:root,to:url,progress:progress)
+            LibraryIO.export(items,root:root,to:url,ratings:ratings,progress:progress)
         }
     }
     func recover(_ i: Int) {
@@ -330,8 +332,11 @@ extension Studio {
         case .restore(let index):
             if report.records.isEmpty { history.remove(at:index) }
             else { history[index].records = report.records }
-            let cleared = Dictionary(uniqueKeysWithValues:report.completed.map { ($0,Decision(flag:.neutral, stars:entries[$0]?.mark.stars ?? 0)) })
-            write(.mark,cleared)
+            do {
+                let previous = try catalog.load(report.completed)
+                let cleared = Dictionary(uniqueKeysWithValues:report.completed.map { ($0,Decision(flag:.neutral, stars:previous[$0]?.mark.stars ?? 0)) })
+                write(.mark,cleared)
+            } catch { showErrors([error.localizedDescription]) }
             filters = Filters()
         case .export: refresh = false
         }

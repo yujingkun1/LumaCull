@@ -3,7 +3,7 @@ import AppKit
 import Combine
 
 enum Panel: String, Identifiable {
-    case shortcuts, trash, export, external, settings, recovery, people, errors
+    case shortcuts, trash, export, external, settings, recovery, people, errors, color
     var id: String { rawValue }
 }
 
@@ -33,17 +33,18 @@ struct AlertLine: Equatable, Identifiable {
 }
 
 @MainActor
-final class Studio: ObservableObject {
+final class Studio: @preconcurrency ObservableObject {
     static let shared = Studio()
     let objectWillChange = ObservableObjectPublisher()
     var root: URL?
-    var recursive = UserDefaults.standard.object(forKey:"recursive") as? Bool ?? true
-    var autoAdvance = UserDefaults.standard.object(forKey:"advance") as? Bool ?? true
-    var autoplay = UserDefaults.standard.object(forKey:"play") as? Bool ?? true
-    var autoAI = UserDefaults.standard.bool(forKey:"autoAI")
-    var continuous = UserDefaults.standard.bool(forKey:"continuous")
-    var targetSize = max(144, UserDefaults.standard.object(forKey:"tileSize") as? Double ?? 195)
-    var recents = UserDefaults.standard.stringArray(forKey: "recent") ?? []
+    var includeXMP = false
+    var recursive = Preferences.store.object(forKey:"recursive") as? Bool ?? true
+    var autoAdvance = Preferences.store.object(forKey:"advance") as? Bool ?? true
+    var autoplay = Preferences.store.object(forKey:"play") as? Bool ?? true
+    var autoAI = Preferences.store.bool(forKey:"autoAI")
+    var continuous = Preferences.store.bool(forKey:"continuous")
+    var targetSize = max(144, Preferences.store.object(forKey:"tileSize") as? Double ?? 195)
+    var recents = Preferences.store.stringArray(forKey: "recent") ?? []
     var showSidebar = true
     var inspector = false
     var busy: FileWork?
@@ -90,6 +91,7 @@ final class Studio: ObservableObject {
     var speed = 1.0
     var slideShow = false
     var slideTask: Task<Void,Never>?
+    var colorSelection: [Asset] = []
     var panel: Panel?
     var notice: AlertLine?
     var errors: [String] = []
@@ -97,8 +99,8 @@ final class Studio: ObservableObject {
     var history: [FolderHistory] = []
     var undoMarks: [[String:Decision]] = []
     var redoMarks: [[String:Decision]] = []
-    var remoteEndpoint = UserDefaults.standard.string(forKey:"endpoint") ?? ""
-    var remoteModel = UserDefaults.standard.string(forKey:"model") ?? ""
+    var remoteEndpoint = Preferences.store.string(forKey:"endpoint") ?? ""
+    var remoteModel = Preferences.store.string(forKey:"model") ?? ""
     var remoteKey = ""
     let catalog: Catalog
     var blocked: Bool { busy != nil || scanning }
@@ -129,7 +131,7 @@ final class Studio: ObservableObject {
         Binding(get: { self.filters[keyPath:key] }, set: { self.filters[keyPath:key] = $0; self.applyFilters() })
     }
     func savePreferences() {
-        let d = UserDefaults.standard
+        let d = Preferences.store
         d.set(recursive, forKey:"recursive")
         d.set(autoAdvance, forKey:"advance")
         d.set(autoplay, forKey:"play")
@@ -159,6 +161,13 @@ final class Studio: ObservableObject {
         catalog.write(field, values) { [weak self] message in
             Task { @MainActor [weak self] in self?.showErrors([message]) }
         }
+    }
+    func copyStems(_ list: [Asset]) {
+        let names = list.map(\.name)
+        guard !names.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(names.joined(separator:", "),forType:.string)
+        toast("已复制 \(names.count) 个文件名，可粘贴到 Lightroom 文本筛选")
     }
     func reveal(_ asset: Asset) {
         NSWorkspace.shared.activateFileViewerSelecting(asset.files.map(\.url))
@@ -222,6 +231,14 @@ final class Studio: ObservableObject {
         applyFilters()
     }
 
+    func openColor() {
+        let items = selected.filter { $0.kind == .photo }
+        guard let first = items.first else { toast("请先选择照片"); return }
+        let hero = active == .photo ? current ?? first : first
+        colorSelection = [hero] + items.filter { $0 != hero }
+        show(.color)
+    }
+
     func focus(_ a: Asset?, scroll: Bool = true, extend: Bool = false, toggle: Bool = false) {
         if let a, let anchor, extend, let start = matches.index[anchor],
            let end = matches.index[a.id], byID[anchor]?.kind == a.kind {
@@ -240,6 +257,7 @@ final class Studio: ObservableObject {
             useRaw = false
             playing = viewing && autoplay && active == .video
             if chosen?.kind != .photo || reference == chosen { reference = nil }
+            if active == .video { stopSlideShow() }
             if viewing { prefetch() }
         }
         if scroll { scrollSerial &+= 1 }

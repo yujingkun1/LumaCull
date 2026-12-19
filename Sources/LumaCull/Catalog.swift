@@ -169,3 +169,9 @@ final class Catalog: @unchecked Sendable {
     }
     func flush() { queue.sync {} }
 }
+
+enum Preferences {
+    static let store: UserDefaults = ProcessInfo.processInfo.environment["LUMACULL_TEST_HOME"] == nil
+        ? UserDefaults.standard
+        : (UserDefaults(suiteName:"app.lumacull.ui-tests") ?? UserDefaults.standard)
+}

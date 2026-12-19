@@ -183,3 +183,26 @@ struct IOTests {
         #expect(try f.scan().filter(\.isPair).first?.id == pair.id)
     }
 }
+
+extension IOTests {
+    @Test("Sidecar export is opt-in, never overwrites existing XMP and does not modify the source")
+    func sidecar() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.file("Shot.JPG")
+        try f.file("shot.NEF")
+        let sourceSidecar = try f.file("shot.xmp","original")
+        let shots = try f.scan()
+        let id = try #require(shots.first?.id)
+        let target = try f.file("shot.xmp","existing",in:f.destination)
+        let conflict = LibraryIO.export(shots, root:f.source, to:f.destination, ratings:[id:4],progress:{_ in})
+        #expect(conflict.completed.isEmpty)
+        #expect(try String(contentsOf:target,encoding:.utf8) == "existing")
+        #expect(!f.exists(f.destination.appendingPathComponent("shot.NEF")))
+        try FileManager.default.removeItem(at:target)
+        let report = LibraryIO.export(shots,root:f.source,to:f.destination,ratings:[id:4],progress:{_ in})
+        #expect(report.completed == [id])
+        #expect(try String(contentsOf:target,encoding:.utf8).contains("xmp:Rating=\"4\""))
+        #expect(try String(contentsOf:sourceSidecar,encoding:.utf8) == "original")
+    }
+}

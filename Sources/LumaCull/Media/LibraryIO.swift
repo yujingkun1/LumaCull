@@ -219,7 +219,7 @@ enum LibraryIO {
         return report
     }
 
-    static func export(_ assets: [Asset], root: URL, to folder: URL,
+    static func export(_ assets: [Asset], root: URL, to folder: URL, ratings: [String:Int] = [:],
                        progress: @escaping @Sendable (Int) -> Void) -> IOReport {
         do {
             let output = try Directory.root(folder)
@@ -228,15 +228,21 @@ enum LibraryIO {
             }
             return process(assets, root: root, progress: progress) { asset, source, components, _ in
                 let destination = try output.descend(components, create: true)
-                for file in asset.files { try destination.requireVacant(file.url.lastPathComponent) }
+                var names = asset.files.map(\.url.lastPathComponent)
+                let rating = min(5,max(0,ratings[asset.id] ?? 0))
+                if rating > 0, let raw = asset.rawURL {
+                    names.append(raw.deletingPathExtension().lastPathComponent + ".xmp")
+                }
+                for name in names { try destination.requireVacant(name) }
                 var copies: [(name: String, id: FileIdentity)] = []
                 do {
                     // Publish only once both copies are ready. Never replace an existing path.
                     for file in asset.files {
                         copies.append(try source.stage(file, in: destination))
                     }
-                    for index in asset.files.indices {
-                        let target = asset.files[index].url.lastPathComponent
+                    if names.count > copies.count { copies.append(try destination.stageRating(rating)) }
+                    for index in names.indices {
+                        let target = names[index]
                         let staged = copies[index]
                         try destination.requireIdentity(staged.id, name: staged.name)
                         try destination.rename(staged.name, into: destination, as: target)
@@ -480,6 +486,32 @@ private final class Directory {
     func rename(_ name: String, into target: Directory, as output: String) throws {
         guard renameatx_np(fd, name, target.fd, output, UInt32(RENAME_EXCL)) == 0 else {
             throw IOIssue.system(output)
+        }
+    }
+
+    func stageRating(_ rating:Int) throws -> (name:String, id:FileIdentity) {
+        let name = ".lumacull-\(UUID().uuidString)"
+        let out = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard out >= 0 else { throw IOIssue.system("XMP") }
+        defer { close(out) }
+        var staged = stat()
+        guard fstat(out, &staged) == 0 else { throw IOIssue.system("XMP") }
+        let xml = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="\(rating)"/>
+          </rdf:RDF>
+        </x:xmpmeta>
+        """
+        let id = FileIdentity(staged)
+        do {
+            let handle = FileHandle(fileDescriptor:out,closeOnDealloc:false)
+            try handle.write(contentsOf:Data(xml.utf8))
+            try handle.synchronize()
+            return (name,id)
+        } catch {
+            discardCopy(name,id:id)
+            throw error
         }
     }
 

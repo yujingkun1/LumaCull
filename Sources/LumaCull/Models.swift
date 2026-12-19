@@ -29,6 +29,7 @@ struct MediaInfo: Codable, Sendable {
     var captureDate: Date?
     var width: Int = 0
     var height: Int = 0
+    var make: String?
     var camera: String?
     var lens: String?
     var exposure: String?

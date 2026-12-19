@@ -196,6 +196,7 @@ enum Preview {
                 info.width = rotated ? h : w
                 info.height = rotated ? w : h
             }
+            info.make = info.make ?? clean(tiff[kCGImagePropertyTIFFMake])
             info.camera = info.camera ?? clean(tiff[kCGImagePropertyTIFFModel])
             info.lens = info.lens ?? clean(exif[kCGImagePropertyExifLensModel]) ?? clean(aux?[kCGImagePropertyExifAuxLensModel])
             info.exposure = info.exposure ?? exposure(exif)
@@ -203,8 +204,8 @@ enum Preview {
                                 offset: exif[kCGImagePropertyExifOffsetTimeOriginal],
                                 subsecond: exif[kCGImagePropertyExifSubsecTimeOriginal])
             if let original {
-                info.captureDate = original
-                break
+                if info.captureDate == nil || file.url == asset.url { info.captureDate = original }
+                if info.make != nil, info.camera != nil, info.exposure != nil, info.lens != nil { break }
             }
             // Some edited JPEGs have been stripped of their EXIF. Try the paired RAW for
             // the original capture timestamp before settling for TIFF modification time.
@@ -218,7 +219,7 @@ enum Preview {
     private static func clean(_ value: Any?) -> String? {
         guard let string = value as? String else { return nil }
         let result = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        return result.isEmpty ? nil : result
+        return result.isEmpty || result.allSatisfy({ $0 == "-" }) ? nil : result
     }
 
     private static func date(_ value: Any?, offset: Any?, subsecond: Any? = nil) -> Date? {
