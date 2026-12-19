@@ -553,15 +553,18 @@ def _recycle(path: Path) -> None:
     """Use Shell recycling only. Abort if Shell proposes a permanent deletion."""
     import pythoncom
     from win32com.server.exception import COMException
-    from win32com.server.util import wrap
+    from win32com.server.policy import DesignatedWrapPolicy
     from win32com.shell import shell, shellcon
 
-    class RecycleGuard:
+    class RecycleGuard(DesignatedWrapPolicy):
         _com_interfaces_ = [shell.IID_IFileOperationProgressSink]
         _public_methods_ = ["PreDeleteItem", "PostDeleteItem", "StartOperations",
                             "FinishOperations", "UpdateProgress", "ResetTimer",
                             "PauseTimer", "ResumeTimer"]
         received = False
+
+        def __init__(self):
+            self._wrap_(self)
 
         def PreDeleteItem(self, flags, item):
             if not flags & 0x80:  # TSF_DELETE_RECYCLE_IF_POSSIBLE
@@ -586,7 +589,9 @@ def _recycle(path: Path) -> None:
             | shellcon.FOF_WANTNUKEWARNING | shellcon.FOF_NO_CONNECTED_ELEMENTS
         )
         guard = RecycleGuard()
-        sink = wrap(guard, shell.IID_IFileOperationProgressSink)
+        # IFileOperationProgressSink is a gateway-only COM interface in pywin32.
+        # Construct its gateway directly, without querying an IDispatch wrapper.
+        sink = pythoncom.WrapObject(guard, shell.IID_IFileOperationProgressSink)
         item = shell.SHCreateItemFromParsingName(str(path), None, shell.IID_IShellItem)
         operation.DeleteItem(item, sink)
         result = operation.PerformOperations()
