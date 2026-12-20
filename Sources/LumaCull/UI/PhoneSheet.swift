@@ -16,11 +16,31 @@ struct PhoneSheet:View {
     @ViewState private var copied = false
     @ViewState private var deadline:Date?
     @ViewState private var timer:Task<Void,Never>?
+    @ViewState private var computer = true
+    private var sharing:Bool { s.live != nil }
+    private var available:Bool { s.root != nil && !s.assets.isEmpty }
+    private var useComputer:Bool { sharing || (computer && available) }
+    private var displayLink:String { s.live?.url ?? link }
+
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
-            Text("把手机和电脑连到同一个可信 Wi-Fi。打开入口后，用手机相机扫码，直接在手机上选片、调色和导出。")
-                .fixedSize(horizontal:false,vertical:true).lineSpacing(4)
-            if host == nil {
+            if host == nil && !sharing && available {
+                Picker("选片来源",selection:$computer) {
+                    Text("浏览电脑图库").tag(true)
+                    Text("手机本地选片").tag(false)
+                }.pickerStyle(.segmented).labelsHidden()
+            }
+            if useComputer {
+                Label("\(s.root?.lastPathComponent ?? "")  ·  \(s.tally.photos) 张照片  /  \(s.tally.videos) 段视频",
+                      systemImage:"desktopcomputer").lineLimit(1).truncationMode(.middle)
+                    .font(.system(size:14,weight:.semibold)).foregroundStyle(Palette.gold)
+                Text("同一 Wi-Fi 下，持有链接的人可以浏览此目录已导入的全部预览、播放视频并同步标记与星级。删除须在电脑上复核确认。")
+                    .fixedSize(horizontal:false,vertical:true).lineSpacing(4)
+            } else {
+                Text("手机与电脑连接同一个可信 Wi-Fi，扫码处理手机本地的照片和视频。此模式不共享电脑图库。")
+                    .fixedSize(horizontal:false,vertical:true).lineSpacing(4)
+            }
+            if host == nil && !sharing {
                 HStack {
                     if options.isEmpty {
                         Text("没有找到局域网，请连接 Wi-Fi 或网线。").foregroundStyle(Palette.muted)
@@ -31,35 +51,42 @@ struct PhoneSheet:View {
                     }
                     Glyph("arrow.clockwise","刷新网络") { refresh() }
                     Spacer()
-                    Button("开启手机入口") { begin() }.buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base))
+                    Button(useComputer ? "共享当前图库" : "开启手机入口") { begin() }.buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base))
                         .disabled(address.isEmpty)
                 }
-            } else if link.isEmpty {
+            } else if displayLink.isEmpty {
                 ProgressView("正在准备二维码…").controlSize(.small)
             } else {
                 HStack(spacing:19) {
-                    if let image = Self.code(link) {
+                    if let image = Self.code(displayLink) {
                         Image(decorative:image,scale:1).resizable().interpolation(.none).frame(width:166,height:166)
                             .padding(17).background(.white,in:RoundedRectangle(cornerRadius:14))
                             .accessibilityLabel("手机选片二维码")
                     }
                     VStack(alignment:.leading,spacing:10) {
-                        Text("手机浏览器打开").font(.headline)
-                        Text(link).mono(11).lineLimit(4).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                        Text(sharing ? "扫码选片 · 双向同步" : "手机浏览器打开").font(.headline)
+                        Text(displayLink).mono(11).lineLimit(4).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                         Button(copied ? "地址已复制" : "复制地址") {
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(link,forType:.string)
+                            NSPasteboard.general.setString(displayLink,forType:.string)
                             copied = true
                         }.buttonStyle(ActionStyle(fill:Palette.lifted))
-                        if let deadline {
+                        if let deadline = s.live?.deadline ?? deadline {
                             Text("将在 \(deadline.formatted(date:.omitted,time:.shortened)) 停止")
                                 .font(.caption).foregroundStyle(Palette.muted)
                         }
-                        Button("停止入口") { stop() }.buttonStyle(ActionStyle(ink:Palette.red,horizontal:0))
+                        HStack(spacing:12) {
+                            if sharing {
+                                Button("收起二维码") { s.dismiss() }
+                                    .buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base))
+                            }
+                            Button(sharing ? "停止共享" : "停止入口") { s.endSharing(); stop() }
+                                .buttonStyle(ActionStyle(ink:Palette.red,horizontal:0))
+                        }
                     }
                 }
             }
-            if s.root != nil {
+            if s.root != nil && !useComputer {
                 Rule()
                 if let plan = proposal {
                     VStack(alignment:.leading,spacing:8) {
@@ -93,9 +120,12 @@ struct PhoneSheet:View {
             }
             if !issue.isEmpty { Text(issue).foregroundStyle(Palette.red).font(.caption).lineLimit(4) }
             Rule()
-            Text("仅通过局域网 HTTP 提供手机界面，照片和预设留在各自设备。入口 30 分钟后自动停止，关闭本窗口也会停止。请先完成导出再刷新手机页面。")
+            Text(useComputer
+                 ? "仅在可信私人网络使用，HTTP 连接未经加密。收起窗口后共享继续，可在顶栏停止。重新扫描、更换目录、确认删除或满 30 分钟后自动停止。"
+                 : "仅通过局域网 HTTP 提供手机界面，连接未经加密。入口 30 分钟后自动停止，关闭本窗口也会停止。请先完成导出再刷新手机页面。")
                 .font(.system(size:12)).lineSpacing(4).foregroundStyle(Palette.muted)
         }.onAppear { refresh() }.onDisappear { stop() }
+        .onChange(of:computer) { _,_ in proposal = nil; issue = ""; copied = false }
     }
     private func loadSelection() {
         let picker = NSOpenPanel()
@@ -130,6 +160,10 @@ struct PhoneSheet:View {
         stop()
         issue = ""
         do {
+            if useComputer {
+                try s.beginSharing(ip:address)
+                return
+            }
             let server = try PhoneHost(ip:address)
             host = server
             server.start { [weak server] state in
@@ -153,6 +187,7 @@ struct PhoneSheet:View {
         let code = CIFilter.qrCodeGenerator()
         code.message = Data(text.utf8); code.correctionLevel = "M"
         guard let output = code.outputImage else { return nil }
-        return CIContext().createCGImage(output,from:output.extent)
+        let scaled = output.transformed(by:CGAffineTransform(scaleX:10,y:10))
+        return CIContext().createCGImage(scaled,from:scaled.extent)
     }
 }

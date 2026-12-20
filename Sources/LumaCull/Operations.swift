@@ -3,6 +3,7 @@ import AppKit
 
 extension Studio {
     func stopWork() {
+        endSharing()
         session = UUID()
         generation = UUID()
         scanTask?.cancel()

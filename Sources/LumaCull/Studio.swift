@@ -37,6 +37,7 @@ final class Studio: @preconcurrency ObservableObject {
     static let shared = Studio()
     let objectWillChange = ObservableObjectPublisher()
     var root: URL?
+    var live: LiveGallery?
     var includeXMP = false
     var recursive = Preferences.store.object(forKey:"recursive") as? Bool ?? true
     var autoAdvance = Preferences.store.object(forKey:"advance") as? Bool ?? true
@@ -376,6 +377,7 @@ final class Studio: @preconcurrency ObservableObject {
             tally.picks += (value.flag == .pick ? 1:0) - (previous.flag == .pick ? 1:0)
             entries[id, default:Entry()].mark = value
         }
+        live?.record(changes)
         write(.mark, changes)
         marksVersion &+= 1
         if [.rejected,.picks,.unmarked,.top].contains(filters.shelf) || filters.minStars > 0 || filters.ordering == .stars {

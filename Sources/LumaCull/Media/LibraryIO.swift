@@ -22,6 +22,17 @@ struct TrashRecord: Codable, Sendable {
 }
 
 enum LibraryIO {
+    static func readHandle(_ file:DiskFile) -> FileHandle? {
+        let fd = Darwin.open(file.url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard fstat(fd,&info) == 0, info.matches(file) else {
+            Darwin.close(fd)
+            return nil
+        }
+        return FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+    }
+
     static func unchanged(_ asset:Asset) -> Bool {
         for file in asset.files {
             var info = stat()

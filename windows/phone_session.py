@@ -58,23 +58,24 @@ def qr_code(url):
         return image.resize((side, side), Image.Resampling.NEAREST)
 
 
-def _response(status, body=b"", mime="text/plain"):
+def _response(status, body=b"", mime="text/plain", *, length=None, extra="", referrer="no-referrer"):
     allow = "Allow: GET\r\n" if status.startswith("405") else ""
-    return (f"HTTP/1.1 {status}\r\n{allow}Content-Type: {mime}\r\nContent-Length: {len(body)}\r\n"
+    return (f"HTTP/1.1 {status}\r\n{allow}{extra}Content-Type: {mime}\r\n"
+            f"Content-Length: {len(body) if length is None else length}\r\n"
             "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-            "Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\n"
+            f"Referrer-Policy: {referrer}\r\nCross-Origin-Resource-Policy: same-origin\r\n"
             f"Content-Security-Policy: {POLICY}\r\n\r\n").encode("ascii") + body
 
 
-def _bundle(prefix):
+def _bundle(prefix, manifest=ASSETS, entry="index.html", referrer="no-referrer"):
     # Preload a small, explicit manifest. Request bytes never become filesystem paths.
     assets = {}
-    for name, mime in ASSETS.items():
+    for name, mime in manifest.items():
         path = WEB / name
         if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
             raise ValueError("内置手机网页不完整，请重新解压安装包")
-        assets[(prefix + name).encode("ascii")] = _response("200 OK", path.read_bytes(), mime)
-    assets[prefix.encode("ascii")] = assets[(prefix + "index.html").encode("ascii")]
+        assets[(prefix + name).encode("ascii")] = _response("200 OK", path.read_bytes(), mime, referrer=referrer)
+    assets[prefix.encode("ascii")] = assets[(prefix + entry).encode("ascii")]
     return assets
 
 
@@ -88,13 +89,17 @@ class _Client:
 class Session:
     """One bounded socket loop with no DNS lookup and no process-wide network exposure."""
 
+    manifest = ASSETS
+    entry = "index.html"
+    referrer = "no-referrer"
+
     def __init__(self, host, prefix, *, port=PORT, lifetime=LIFETIME):
         loopback = host == "127.0.0.1" and port == 0  # isolated local tests, never listed by the picker
         if not (private_ipv4(host) or loopback) or not 1 <= prefix <= 32:
             raise ValueError("请选择已连接的局域网 IPv4 地址")
         self.network = ipaddress.IPv4Network((host, prefix), strict=False)
         self.prefix = f"/{secrets.token_hex(16)}/"
-        self.assets = _bundle(self.prefix)
+        self.assets = _bundle(self.prefix, self.manifest, self.entry, self.referrer)
         self.stopping = threading.Event()
         self.closed = threading.Event()
         self._loopback = loopback
@@ -128,42 +133,52 @@ class Session:
         self.stopping.set()
         self._thread.join()
 
-    def _reply(self, data):
+    def _parse(self, data):
+        """One bounded request per connection. Never accept a payload or ambiguous framing."""
         if len(data) > HEADER_LIMIT:
             return _response("431 Request Header Fields Too Large")
-        head, _, body = data.partition(b"\r\n\r\n")
+        head, end, body = data.partition(b"\r\n\r\n")
         first, *headers = head.split(b"\r\n")
         parts = first.split(b" ")
-        if len(parts) != 3 or parts[2] not in (b"HTTP/1.0", b"HTTP/1.1"):
+        if not end or len(parts) != 3 or parts[2] not in (b"HTTP/1.0", b"HTTP/1.1"):
             return _response("400 Bad Request")
-        if parts[0] != b"GET":
-            return _response("405 Method Not Allowed")
-        host = []
+        fields = {}
         for header in headers:
             key, colon, value = header.partition(b":")
-            if not colon or key.strip() != key:
+            if not colon or not key or key.strip() != key or b"\n" in header or b"\r" in header:
                 return _response("400 Bad Request")
             key = key.lower()
-            if key == b"host":
-                host.append(value.strip())
-            if key == b"transfer-encoding" or (key == b"content-length" and value.strip() != b"0"):
+            if key in fields or key == b"transfer-encoding" or (key == b"content-length" and value.strip() != b"0"):
                 return _response("400 Bad Request")
-        if body or host != [self.authority.encode("ascii")]:
+            fields[key] = value.strip()
+        if body or fields.get(b"host") != self.authority.encode("ascii"):
             return _response("400 Bad Request")
-        return self.assets.get(parts[1]) or _response("404 Not Found")
+        return parts[0], parts[1], fields
+
+    def _reply(self, data):
+        request = self._parse(data)
+        if isinstance(request, bytes):
+            return request
+        method, path, _ = request
+        if method != b"GET":
+            return _response("405 Method Not Allowed")
+        return self.assets.get(path) or _response("404 Not Found")
 
     @staticmethod
     def _drop(selector, sock):
         selector.unregister(sock)
         sock.close()
 
+    def _allowed(self, address):
+        return (ipaddress.IPv4Address(address) in self.network
+                and (private_ipv4(address) or self._loopback and address == self.host))
+
     def _accept(self, selector):
         try:
             conn, (address, _) = self._listener.accept()
         except OSError:
             return
-        if (len(selector.get_map()) > MAX_CLIENTS or ipaddress.IPv4Address(address) not in self.network
-                or not (private_ipv4(address) or self._loopback and address == self.host)):
+        if len(selector.get_map()) > MAX_CLIENTS or not self._allowed(address):
             conn.close()
             return
         conn.setblocking(False)

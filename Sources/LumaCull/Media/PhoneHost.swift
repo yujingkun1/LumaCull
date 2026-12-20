@@ -13,16 +13,19 @@ struct PhoneAssets:Sendable {
         "apple-touch-icon.png":"image/png"
     ]
     let files:[String:Data]
-    init() throws {
+    static func read(_ name:String) throws -> Data {
         let source = (0..<4).reduce(URL(fileURLWithPath:#filePath)) { url,_ in url.deletingLastPathComponent() }
         let directory = Bundle.main.url(forResource:"web",withExtension:nil)
             ?? source.appendingPathComponent("mobile/web",isDirectory:true)
+        let url = directory.appendingPathComponent(name)
+        let props = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        guard props.isRegularFile == true, props.isSymbolicLink != true,
+              let size = props.fileSize, size > 0, size <= 4*1024*1024 else { throw PresetError("手机组件不可用，请重新安装拾光") }
+        return try Data(contentsOf:url)
+    }
+    init() throws {
         files = try Self.names.reduce(into:[:]) { values,entry in
-            let url = directory.appendingPathComponent(entry.key)
-            let props = try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
-            guard props.isRegularFile == true, props.isSymbolicLink != true,
-                  let size = props.fileSize, size > 0, size <= 4*1024*1024 else { throw PresetError("手机组件不可用，请重新安装拾光") }
-            values[entry.key] = try Data(contentsOf:url)
+            values[entry.key] = try Self.read(entry.key)
         }
     }
     func response(_ request:Data,base:String,host:String) -> Data {
@@ -79,17 +82,22 @@ struct PhoneAddress:Identifiable,Hashable {
 final class PhoneHost: @unchecked Sendable {
     private let queue = DispatchQueue(label:"app.lumacull.phone",qos:.utility)
     private let listener:NWListener
-    private let assets:PhoneAssets
+    private let assets:PhoneAssets?
+    private let live:LiveHTTP?
+    private var jobs:[ObjectIdentifier:Task<Void,Never>] = [:]
     private let ip:String
     private var clients:[ObjectIdentifier:NWConnection] = [:]
     private let path = "/" + UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased() + "/"
     private var stopped = false
-    init(ip:String,port:UInt16 = 49382) throws {
+    init(ip:String,port:UInt16 = 49382,gallery:LiveGallery? = nil) throws {
         guard PhoneAddress.isLocal(ip) || ip == "127.0.0.1",let address = IPv4Address(ip),
               let port = NWEndpoint.Port(rawValue:port) else { throw PresetError("请选择局域网地址") }
         self.ip = ip
-        self.assets = try PhoneAssets()
-        let params = NWParameters.tcp
+        self.assets = gallery == nil ? try PhoneAssets() : nil
+        self.live = try gallery.map(LiveHTTP.init)
+        let tcp = NWProtocolTCP.Options()
+        tcp.connectionDropTime = 30
+        let params = NWParameters(tls:nil,tcp:tcp)
         params.requiredLocalEndpoint = .hostPort(host:.ipv4(address),port:port)
         params.allowLocalEndpointReuse = true
         self.listener = try NWListener(using:params)
@@ -106,16 +114,26 @@ final class PhoneHost: @unchecked Sendable {
         }
         listener.newConnectionHandler = { [weak self] connection in
             guard let self,!stopped,clients.count < 40 else { connection.cancel();return }
+            if live != nil {
+                guard case .hostPort(.ipv4(let address),_) = connection.endpoint,
+                      PhoneAddress.isLocal(address.rawValue.map { String($0) }.joined(separator:".")) || (ip == "127.0.0.1" && address == .loopback) else {
+                    connection.cancel(); return
+                }
+            }
             let key = ObjectIdentifier(connection)
             clients[key] = connection
             connection.stateUpdateHandler = { [weak self] status in
                 switch status {
-                case .failed, .cancelled: self?.clients.removeValue(forKey:key)
+                case .failed, .cancelled:
+                    self?.jobs.removeValue(forKey:key)?.cancel()
+                    self?.clients.removeValue(forKey:key)
                 default: break
                 }
             }
             connection.start(queue:queue)
-            queue.asyncAfter(deadline:.now()+8) { [weak connection] in connection?.cancel() }
+            queue.asyncAfter(deadline:.now()+8) { [weak self,weak connection] in
+                if self?.jobs[key] == nil { connection?.cancel() }
+            }
             read(connection,Data())
         }
         listener.start(queue:queue)
@@ -128,16 +146,44 @@ final class PhoneHost: @unchecked Sendable {
             var request = buffer
             request.append(data)
             if request.range(of:Data("\r\n\r\n".utf8)) != nil {
-                let bytes = assets.response(request,base:path,host:"\(ip):\(port.rawValue)")
-                connection.send(content:bytes,completion:.contentProcessed { _ in connection.cancel() })
+                let host = "\(ip):\(port.rawValue)"
+                if let assets {
+                    let bytes = assets.response(request,base:path,host:host)
+                    connection.send(content:bytes,completion:.contentProcessed { _ in connection.cancel() })
+                } else if let live {
+                    let key = ObjectIdentifier(connection)
+                    jobs[key] = Task.detached(priority:.userInitiated) { [path,request] in
+                        defer { connection.cancel() }
+                        let response = await live.respond(request,base:path,host:host)
+                        guard !Task.isCancelled, Date() < live.gallery.deadline,
+                              await Self.send(response.data,to:connection), let file = response.stream else { return }
+                        // Wait for the transport to accept each block before reading another.
+                        var remaining = response.remaining
+                        while !Task.isCancelled, remaining > 0, Date() < live.gallery.deadline {
+                            guard let chunk = try? file.read(upToCount:Int(min(remaining,256*1024))),
+                                  !chunk.isEmpty, await Self.send(chunk,to:connection) else { break }
+                            remaining -= Int64(chunk.count)
+                        }
+                    }
+                }
             } else if eof || request.count >= 16384 { connection.cancel() }
             else { read(connection,request) }
+        }
+    }
+    private static func send(_ data:Data,to connection:NWConnection) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        return await withCheckedContinuation { continuation in
+            connection.send(content:data,completion:.contentProcessed { error in
+                continuation.resume(returning:error == nil)
+            })
         }
     }
     func stop() {
         queue.async { [self] in
             stopped = true
             listener.cancel()
+            jobs.values.forEach { $0.cancel() }
+            jobs.removeAll()
             clients.values.forEach { $0.cancel() }
             clients.removeAll()
         }

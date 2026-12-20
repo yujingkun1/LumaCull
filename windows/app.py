@@ -726,6 +726,8 @@ class Video(QWidget):
 
 
 class Window(QMainWindow):
+    live_command = Signal(object)
+
     def __init__(self):
         super().__init__()
         self.db = Catalog(HOME)
@@ -735,6 +737,12 @@ class Window(QMainWindow):
         self.root = None
         self.epoch = 0
         self.stop = Event()
+        self.live = None
+        self.confirming_delete = False
+        self.live_command.connect(self._live_edit, Qt.ConnectionType.QueuedConnection)
+        self.live_timer = QTimer(self)
+        self.live_timer.setInterval(1000)
+        self.live_timer.timeout.connect(self._live_tick)
         self.io = self.scanning = self.ai_running = self.meta_running = self.grouping = False
         self.group_token = self.ai_token = 0
         self.errors = []
@@ -797,8 +805,17 @@ class Window(QMainWindow):
         self.export_button = button(header, "导出副本", self.export_menu)
         self.review_button = button(header, "复核待删", self.review, "bad")
         button(header, "快捷键", self.help, "flat", "帮助   F1")
+        self.live_bar, sharing = row(outer, "sharing", 6, 12)
+        self.live_bar.setStyleSheet("QWidget#sharing { background:#1c342f; }")
+        self.live_bar.hide()
+        live_badge = label(sharing, "  ●  正在共享当前图库", "gold")
+        live_badge.setStyleSheet("color:#8ae0bd;")
+        self.live_note = label(sharing, "", "", 1)
+        self.live_clock = label(sharing, "", "sub")
+        button(sharing, "查看二维码", self.phone, "flat")
+        self.live_stop = button(sharing, "停止共享", self.stop_live, "bad")
         _, main = row(outer, gap=1)
-        outer.setStretch(1, 1)
+        outer.setStretch(2, 1)
         self.sidebar = QWidget()
         self.sidebar.setObjectName("panel")
         self.sidebar.setFixedWidth(174)
@@ -1020,6 +1037,7 @@ class Window(QMainWindow):
         if not directory.is_dir():
             self.warn("文件夹已移动或无法访问。")
             return
+        self.stop_live()
         self.back()
         self.flush()
         self.stop.set()
@@ -1709,6 +1727,8 @@ class Window(QMainWindow):
             self.warn(f"保存标记失败，未应用修改。\n{error}")
             return False
         self.marks.update(changes)
+        if self.live is not None:
+            self.live.catalog.sync(changes)
         if self.page in ("neutral", "reject", "pick", "top") or self.stars.currentIndex() or self.order.currentIndex() == 2:
             self.refresh()
         else:
@@ -1785,7 +1805,17 @@ class Window(QMainWindow):
         cancel.setDefault(True)
         remove = button(actions, "确认移到回收站", dialog.accept, "danger")
         remove.setAutoDefault(False)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+        self.confirming_delete = True
+        if self.live:
+            self.live.read_only.set()
+        try:
+            confirmed = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self.confirming_delete = False
+            if self.live:
+                self.live.read_only.clear()
+            dialog.deleteLater()
+        if confirmed:
             # The list is frozen while the confirmation is open. Never substitute a new query.
             if all(s.id in self.items and self.marks.get(s.id, (0, 0))[0] == -1 for s in rows):
                 self.process(rows)
@@ -1844,6 +1874,7 @@ class Window(QMainWindow):
         if not destination and (self.page != "reject" or any(self.marks.get(s.id, (0, 0))[0] != -1 for s in rows)):
             self.warn("请先标记并复核待删素材。")
             return
+        sharing = self.stop_live() if not destination else None
         self.back()
         if self.ai_running and not destination:
             self.toggle_ai()
@@ -1865,6 +1896,8 @@ class Window(QMainWindow):
                 done, failures = engine.export(rows, root, destination, progress)
                 sidecars, warnings = write_ratings(rows, root, destination, done, ratings)
                 return done, failures, sidecars, warnings
+            if sharing:
+                sharing.wait_for_readers()
             done, failures = engine.trash(rows, root, progress)
             return done, failures, 0, []
 
@@ -2017,14 +2050,80 @@ class Window(QMainWindow):
             "\n".join(file.name for s in self.shots if s.id in self.selected for file in s.files)))
         menu.exec(point)
 
+    def start_live(self, host, prefix, *, port=49383, lifetime=1800):
+        from live_session import LiveSession
+        if self.live or self.io or self.scanning or self.confirming_delete or not self.root or not self.shots:
+            raise ValueError("请先打开一个有素材的文件夹，等待扫描完成后再共享")
+        session = LiveSession(host, prefix, self.root, self.shots, self.marks, self.live_command.emit,
+                              port=port, lifetime=lifetime)
+        self.live = session
+        self.live_note.setText(f"{len(self.shots):,} 项素材    ·    双向同步标记和星级，删除仍需在电脑确认")
+        self.live_bar.show()
+        self.live_timer.start()
+        self._live_tick()
+        return session
+
+    def _live_tick(self):
+        if self.live is None:
+            return
+        if not self.live.active:
+            self.stop_live()
+            self.notify("手机共享已结束，原二维码已失效。")
+            return
+        remaining = math.ceil(self.live.remaining)
+        self.live_clock.setText(f"剩余 {remaining//60:02d}:{remaining%60:02d}")
+
+    def stop_live(self):
+        session, self.live = self.live, None
+        if session is not None:
+            self.live_timer.stop()
+            session.close()
+            self.live_bar.hide()
+            self.notify("已停止共享，原二维码已失效。")
+        return session
+
+    def _live_edit(self, request):
+        # All comparisons, persistence, undo and UI invalidation happen on this one Qt thread.
+        if (self.live is not request.session or self.scanning or self.io
+                or self.confirming_delete or not request.pending):
+            request.finish()
+            return
+        shot = self.live.catalog.shots[request.index]
+        if self.items.get(shot.id) != shot:
+            request.finish(missing=True)
+            return
+        try:
+            self.live.verify(shot)
+        except (OSError, ValueError):
+            request.finish(missing=True)
+            return
+        current = self.marks.get(shot.id, (0, 0))
+        actual = current[request.field]
+        if actual == request.value:
+            request.finish(current)
+        elif actual != request.expected:
+            request.finish(stale=True)
+        elif request.pending:
+            if request.field == 0:
+                self.mark(flag=request.value, keys=[shot.id])
+            else:
+                self.mark(stars=request.value, keys=[shot.id])
+            updated = self.marks.get(shot.id, (0, 0))
+            if updated[request.field] == request.value:
+                flag = {-1: "待删除", 0: "未标记", 1: "保留"}[updated[0]]
+                self.notify(f"手机选片  ·  {shot.files[0].name}    {flag}    ★ {updated[1]}")
+            request.finish(updated if updated[request.field] == request.value else None)
+
     def phone(self, parent=None):
         from phone_ui import PhoneDialog
-        dialog = PhoneDialog(parent or self, can_import=bool(self.shots))
+        dialog = PhoneDialog(parent or self, can_import=bool(self.shots), desktop=self)
         try:
             result = dialog.exec()
         finally:
-            dialog.stop()
+            dialog.detach()
             dialog.deleteLater()
+        if self.live and parent is not None:
+            parent.accept()
         if result == PhoneDialog.IMPORT:
             if parent is not None:
                 parent.accept()
@@ -2293,6 +2392,7 @@ class Window(QMainWindow):
             self.notify("请等待文件操作完成后再关闭。")
             event.ignore()
             return
+        self.stop_live()
         QApplication.instance().removeEventFilter(self)
         self.stop.set()
         self.tick.stop()
@@ -2434,6 +2534,41 @@ def smoke(app, window):
         client.close()
         local.close()
     check(local.closed.is_set(), "phone entry closed")
+    live = window.start_live("127.0.0.1", 8, port=0)
+    pair_id = window.shots.index(pair)
+    movie_id = window.shots.index(videos[0])
+
+    def shared_request(method, route, headers=None):
+        http = HTTPConnection(live.host, live.port, timeout=10)
+        try:
+            http.request(method, live.prefix + route, headers=headers or {})
+            response = http.getresponse()
+            return response.status, response.read()
+        finally:
+            http.close()
+
+    def check_shared_library():
+        check(b"live.js" in shared_request("GET", "")[1], "packaged shared library resources")
+        inventory = json.loads(shared_request("GET", "catalog")[1])
+        check(inventory["items"][pair_id]["paired"], "shared catalog")
+        check(shared_request("GET", f"thumb/{pair_id}")[1].startswith(b"\xff\xd8"), "shared JPEG")
+        status, chunk = shared_request("GET", f"video/{movie_id}", {"Range": "bytes=0-1"})
+        check(status == 206 and len(chunk) == 2, "shared media range")
+        status, result = shared_request("POST", f"mark/{pair_id}/flag/none/pick",
+                                        {"X-LumaCull": "1", "Origin": f"http://{live.authority}"})
+        check(status == 200 and json.loads(result)["stars"] == 4, "shared edit")
+
+    try:
+        with ThreadPoolExecutor(1) as network:
+            probe = network.submit(check_shared_library)
+            wait(probe.done, "live share")
+            probe.result()
+        check(window.marks[pair.id] == (1, 4), "remote mark applied")
+        window.undo_mark()
+        check(window.marks[pair.id] == (0, 4), "remote mark undo")
+    finally:
+        window.stop_live()
+    check(not live.active and not window.live, "live share closed")
     import phone_import
     manifest = base / "LumaCull-list.txt"
     lines = [phone_import.HEADER]
@@ -2499,6 +2634,7 @@ def main():
         app.setWindowIcon(QIcon(str(ICON)))
     try:
         window = Window()
+        app.aboutToQuit.connect(window.stop_live)
     except Exception as exc:
         if _SMOKE:
             raise

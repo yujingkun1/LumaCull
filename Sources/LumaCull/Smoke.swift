@@ -27,6 +27,21 @@ func runUISmoke(_ s: Studio, window: NSWindow, path: String) {
         window.setContentSize(.init(width:1290,height:790))
         while s.scanning { try? await Task.sleep(for:.milliseconds(80)) }
         guard !s.assets.isEmpty else { await snap("welcome"); NSApp.terminate(nil); return }
+        if ProcessInfo.processInfo.environment["LUMACULL_LIVE_SNAPSHOT"] != nil {
+            window.setContentSize(.init(width:1030,height:655))
+            s.show(.phone)
+            await snap("live-entry")
+            do {
+                try s.beginSharing(ip:"127.0.0.1",port:0)
+                await snap("live-code")
+                s.dismiss()
+                await snap("live-status")
+                precondition(s.live?.url.isEmpty == false)
+                s.endSharing()
+            } catch { preconditionFailure(error.localizedDescription) }
+            NSApp.terminate(nil)
+            return
+        }
         await snap("import")
         s.analyze()
         while s.aiWorking || s.aiPhase != nil || s.indexing { try? await Task.sleep(for:.milliseconds(120)) }

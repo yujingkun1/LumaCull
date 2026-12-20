@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141517">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; img-src 'self' blob: data:; media-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="live.css">
+  <title>拾光 · 手机选片</title>
+  <script src="live.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="row">
+      <svg id="brand" width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
+        <defs>
+          <linearGradient id="tile" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#494a49"/><stop offset="1" stop-color="#1c1d20"/></linearGradient>
+          <linearGradient id="ring" x1="0" x2="0.85" y1="0" y2="0.75"><stop stop-color="#ffe291"/><stop offset="1" stop-color="#ed873b"/></linearGradient>
+        </defs>
+        <rect width="36" height="36" rx="10" fill="url(#tile)"/>
+        <path d="M12 7h12l6.4 11L24 29H12L5.6 18zM15 13l-3 5 3 5h6l3-5-3-5z" fill="url(#ring)" fill-rule="evenodd"/>
+        <path d="M18.5 7h5.6l6.3 11H27z" fill="#dd6925"/>
+        <circle cx="18" cy="18" r="2.3" fill="#ffd589"/>
+      </svg>
+      <button id="back" data-act="back" class="icon" aria-label="返回图库" hidden><i data-icon="left"></i></button>
+      <div class="title grow">
+        <h1 id="title">手机选片</h1>
+        <p id="subtitle">拾光 · 电脑图库</p>
+      </div>
+      <div id="sync" data-state="loading" role="status" aria-live="polite">连接中</div>
+      <button id="undo" class="icon" data-act="undo" aria-label="撤销手机上次标记" disabled><i data-icon="undo"></i></button>
+      <button id="help" class="icon" data-act="help" aria-label="手机选片说明"><i data-icon="more"></i></button>
+    </header>
+    <aside id="notice" class="row" role="alert" hidden>
+      <i data-icon="offline"></i>
+      <span class="grow" id="reason"></span>
+      <button data-act="retry">重连</button>
+    </aside>
+    <section id="lockout" class="grow" hidden>
+      <div class="emblem"><i data-icon="lock"></i></div>
+      <h2 id="lockTitle">图库已暂停</h2>
+      <p id="lockMessage"></p>
+    </section>
+    <section class="page grow" id="library" aria-label="共享图库">
+      <div id="tools" class="row" hidden>
+        <div class="segment">
+          <button data-act="kind" data-val="photo" aria-pressed="true">照片 <span id="photos">0</span></button>
+          <button data-act="kind" data-val="video" aria-pressed="false">视频 <span id="videos">0</span></button>
+        </div>
+        <div class="grow"></div>
+        <button data-act="filter" id="filter"><i data-icon="adjust"></i>筛选</button>
+      </div>
+      <div class="row" id="query" hidden>
+        <span class="grow" id="queryText"></span>
+        <button data-act="reset">重置</button>
+      </div>
+      <section id="blank" class="grow">
+        <div class="emblem"><i data-icon="monitor"></i></div>
+        <h2 id="intro">正在连接电脑</h2>
+        <p id="hint">请保持两台设备连接同一网络</p>
+        <button class="primary" data-act="retry" id="tryAgain" hidden>重新连接</button>
+        <button class="primary" data-act="reset" id="showAll" hidden>显示全部</button>
+      </section>
+      <section id="scroll" class="grow" aria-label="素材缩略图" hidden>
+        <div id="tiles"></div>
+      </section>
+      <nav id="scopes" aria-label="按标记查看" hidden>
+        <button data-act="scope" data-val="all" aria-pressed="true"><i data-icon="grid"></i><span>全部</span><b></b></button>
+        <button data-act="scope" data-val="pick" aria-pressed="false"><i data-icon="pick"></i><span>保留</span><b></b></button>
+        <button data-act="scope" data-val="reject" aria-pressed="false"><i data-icon="reject"></i><span>待删</span><b></b></button>
+        <button data-act="scope" data-val="none" aria-pressed="false"><i data-icon="none"></i><span>未标记</span><b></b></button>
+      </nav>
+    </section>
+    <section class="page grow" id="viewer" aria-label="浏览素材" hidden>
+      <div id="scene" class="grow"></div>
+      <div class="row" id="context">
+        <span id="label" class="grow"></span>
+        <button data-act="zoom" aria-label="放大照片" id="zoom"><i data-icon="zoom"></i></button>
+        <button data-act="advance" id="advance" aria-pressed="true" aria-label="标记后自动下一张">
+          自动下一张 <span class="switch"></span>
+        </button>
+      </div>
+      <div class="row" id="rating" role="group" aria-label="星级与切换">
+        <button data-act="prev" id="prev" aria-label="上一项"><i data-icon="left"></i></button>
+        <button data-act="rate" data-val="0" aria-label="清除星级" disabled><i data-icon="zero"></i></button>
+        <button data-act="rate" data-val="1" aria-label="1 星" disabled><i data-icon="star"></i></button>
+        <button data-act="rate" data-val="2" aria-label="2 星" disabled><i data-icon="star"></i></button>
+        <button data-act="rate" data-val="3" aria-label="3 星" disabled><i data-icon="star"></i></button>
+        <button data-act="rate" data-val="4" aria-label="4 星" disabled><i data-icon="star"></i></button>
+        <button data-act="rate" data-val="5" aria-label="5 星" disabled><i data-icon="star"></i></button>
+        <button data-act="next" id="next" aria-label="下一项"><i data-icon="right"></i></button>
+      </div>
+      <div class="row" id="flags">
+        <button data-act="mark" data-val="reject" class="reject" disabled><i data-icon="reject"></i>待删</button>
+        <button data-act="mark" data-val="none" disabled><i data-icon="none"></i>清除</button>
+        <button data-act="mark" data-val="pick" class="pick" disabled><i data-icon="pick"></i>保留</button>
+      </div>
+      <p id="safe">待删只作标记，删除原片需在电脑确认</p>
+    </section>
+  </main>
+  <dialog id="sheet" aria-labelledby="sheetTitle">
+    <div class="row sheetHead">
+      <h2 class="grow" id="sheetTitle">筛选与排序</h2>
+      <button class="icon" data-act="close" aria-label="关闭"><i data-icon="close"></i></button>
+    </div>
+    <section id="filters">
+      <label>文件名<input type="search" id="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入关键词"></label>
+      <label>排序<select id="sort">
+        <option value="name">按文件名</option>
+        <option value="reverse">倒序</option>
+        <option value="stars">星级从高到低</option>
+      </select></label>
+      <label>星级<select id="minimum">
+        <option value="0">全部星级</option>
+        <option value="1">1 星及以上</option>
+        <option value="2">2 星及以上</option>
+        <option value="3">3 星及以上</option>
+        <option value="4">4 星及以上</option>
+        <option value="5">5 星</option>
+      </select></label>
+      <label id="rawRow"><input type="checkbox" id="paired">仅显示 RAW 配对照片</label>
+      <div class="row actions">
+        <button data-act="reset">重置</button>
+        <button class="primary" data-act="apply">应用筛选</button>
+      </div>
+    </section>
+    <section id="guide" hidden>
+      <h3><i data-icon="monitor"></i>和电脑同步选片</h3>
+      <p>标记和星级会双向同步。待删只会进入电脑的复核列表，手机不能删除文件。断线时暂停标记，重连后以电脑记录为准。</p>
+      <h3><i data-icon="gesture"></i>单手浏览</h3>
+      <p>左右滑动切换。照片上滑保留，下滑标为待删。双击照片放大，拖动查看细节。打开自动下一张后，保留或待删会切换到下一项。</p>
+      <h3><i data-icon="lock"></i>临时共享</h3>
+      <p>手机只接收预览和视频流，不建立本地图库。请勿转发扫码链接。共享结束后，在电脑上重新开启共享并扫码。</p>
+      <button class="primary" data-act="close">知道了</button>
+    </section>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

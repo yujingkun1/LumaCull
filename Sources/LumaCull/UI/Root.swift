@@ -10,6 +10,20 @@ struct RootView: View {
             VStack(spacing:0) {
                 titlebar
                 Rule()
+                if let live = s.live {
+                    HStack(spacing:10) {
+                        Image(systemName:"iphone.radiowaves.left.and.right")
+                        Text("图库共享中").fontWeight(.semibold)
+                        Text("标记和星级双向同步  ·  \(live.deadline.formatted(date:.omitted,time:.shortened)) 结束").foregroundStyle(Palette.muted)
+                        Spacer()
+                        Button("查看二维码") { s.show(.phone) }
+                            .buttonStyle(ActionStyle(fill:Palette.gold.opacity(0.11),ink:Palette.gold,height:24))
+                        Button("停止共享") { s.endSharing() }
+                            .buttonStyle(ActionStyle(fill:Palette.lifted,height:24))
+                    }.font(.system(size:12)).foregroundStyle(Palette.gold).padding(.horizontal,16)
+                        .frame(height:36).background(Palette.gold.opacity(0.055))
+                    Rule()
+                }
                 if s.root == nil { Welcome(s:s,dragging:dropping) }
                 else {
                     HStack(spacing:0) {
@@ -116,7 +130,7 @@ struct RootView: View {
                 Button { s.show(.phone) } label: { Label("手机选片",systemImage:"qrcode.viewfinder") }
                     .buttonStyle(ActionStyle(fill:Palette.gold.opacity(0.09),ink:Palette.gold))
             } else {
-                Glyph("qrcode.viewfinder","手机选片") { s.show(.phone) }
+                Glyph("qrcode.viewfinder","手机选片",selected:s.live != nil) { s.show(.phone) }
             }
             Glyph("keyboard","快捷键  ?") { s.show(.shortcuts) }
             Glyph("gearshape","设置  ⌘,") { s.show(.settings) }
