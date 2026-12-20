@@ -1,17 +1,16 @@
-**v1.3.0 · 随身选片**
+## 拾光 v1.4.0 · 手机遥控选片
 
-- **Mac** 下载 LumaCull-macOS.zip，解压运行。支持 macOS 15 以上的 Apple 芯片与 Intel。
-- **Windows** 下载 LumaCull-Windows-x64.zip，完整解压后运行 LumaCull.exe。
-- **Android** 下载 LumaCull-Android.apk。安装后可离线使用，建议更新系统 WebView。
-- **iPhone / iPad** 用桌面版的「手机选片」扫码体验。LumaCull-iOS.zip 为 Xcode 工程和未签名 IPA，独立安装需自行签名。
-- **移动网页** LumaCull-Mobile-Web.zip 是可在 HTTPS 上部署的静态应用。
+升级 Mac 或 Windows 桌面版后，手机用浏览器扫码即可，iPhone 和 Android 均无须安装新应用。
 
-在手机左右滑动切换照片，向上保留，向下待复核。可按日期精选、比较相似照片、套用调色和边框预设并批量导出 ZIP。手机端通过 RAW 嵌入预览选片。待复核只从列表移出，不清理系统相册。人物分组在桌面端使用。
+1. 电脑打开拍摄目录，手机和电脑连到同一个可信的局域网。
+2. 点「手机选片」或二维码图标，选择「共享当前图库」。扫码后可以收起二维码，让电脑继续显示图库。
+3. 手机左右滑动翻片，双击照片放大，向上保留、向下标为待删。支持视频播放与跳转、按名称查找、星级筛选、撤销和自动前进。
+4. 手机标记直接写入电脑选片记录，电脑上的修改通常约一秒出现在前台手机页面。不必再传清单。只有电脑可以复核并确认删除，配对的 RAW 和 JPEG 一起处理。
 
-手机「更多 → 导出标记清单」，把 TXT 带到电脑后，在原片目录点「手机选片 → 导入手机选片清单」。先复核再导入。只带回保留与更高星级，跳过待复核与不明确的匹配。扫码入口使用临时 HTTP，仅在可信私人 Wi-Fi 开启。
+**共享范围**包括当前目录已导入的全部素材，含电脑筛选隐藏的条目。照片按需提供压缩预览，视频按需发送原视频数据，播放取决于手机支持的编码。无需导入相册。仅在可信网络使用，HTTP 未加密，同网内持链接的人可以浏览和标记。用完在电脑顶栏点「停止共享」。满 30 分钟、重扫、切换目录、确认删除或退出后链接失效。
 
-包含 [v1.1 我的预设](https://github.com/yujingkun1/LumaCull/releases/tag/v1.1.0) 和 [v1.2 选片联系表](https://github.com/yujingkun1/LumaCull/releases/tag/v1.2.0)。调色窗口按 ⌘ S 或 Ctrl S 命名保存。网格按 Shift + ⌘ E 或 Ctrl + Shift + E 套用预设并批量出片，Shift + ⌘ P 或 Ctrl + Shift + P 预览并导出联系表。
+**Mac** 下载 LumaCull-macOS.zip，支持 macOS 15 及以上的 Apple 芯片和 Intel。使用本机临时签名，未做 Apple 公证。
 
-Mac 应用未经 Apple 公证，Windows 版没有商业签名，Android 使用本项目本地签名。请从私有仓库核对来源。
+**Windows x64** 下载 LumaCull-Windows-x64.zip，完整解压后运行 LumaCull.exe。未使用商业发行商证书。
 
-[使用说明](https://github.com/yujingkun1/LumaCull#readme) · [参数边框对照](https://github.com/yujingkun1/LumaCull/blob/main/docs/Frames.jpg)
+[中文指南](https://github.com/yujingkun1/LumaCull#readme) · [独立处理手机相册的安装包](https://github.com/yujingkun1/LumaCull/releases/tag/v1.3.0)

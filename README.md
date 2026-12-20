@@ -2,7 +2,7 @@
 
 拾光用于从整张存储卡里找出值得保留的照片和视频。先在本地完成粗选、连拍比较和复核，随后把选片送进 Lightroom、Photoshop，或者直接导出一张带拍摄参数的分享图。
 
-[下载各平台版本](https://github.com/yujingkun1/LumaCull/releases/latest)　·　[八款参数边框实拍对照](docs/Frames.jpg)　·　[调色界面](docs/Color.png)　·　[验收记录](docs/Verification-1.3.md)
+[下载桌面版](https://github.com/yujingkun1/LumaCull/releases/latest)　·　[八款参数边框实拍对照](docs/Frames.jpg)　·　[调色界面](docs/Color.png)　·　[v1.3 验收记录](docs/Verification-1.3.md)
 
 ## 第一次使用
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | macOS 15 及以上 | 解压 LumaCull-macOS.zip，将 LumaCull.app 拖进「应用程序」。支持 Apple 芯片和 Intel。 |
 | Windows x64 | 将 LumaCull-Windows-x64.zip 完整解压到本地，打开 LumaCull 文件夹里的 LumaCull.exe。请保留旁边的 _internal 和 licenses 文件夹。 |
-| Android 9 及以上 | 打开 LumaCull-Android.apk 安装，或扫码体验。 |
+| Android 9 及以上 | 用手机浏览器扫码，或安装[独立 APK](https://github.com/yujingkun1/LumaCull/releases/download/v1.3.0/LumaCull-Android.apk) 处理手机相册。 |
 | iPhone / iPad | 桌面版点「手机选片」扫码，或用 Xcode 为独立版签名。 |
 
 无需安装 Python、下载模型或登录账户。Mac 包采用本机临时签名，未做 Apple 公证。Windows 包未使用发行商证书签名，首次打开下载的副本时系统可能提示来源未知。请确认来自本仓库的发布页。
@@ -21,17 +21,36 @@
 4. **复核再清理。** 在「待删除」逐张查看，想留下的按 U 移出列表。点移到废纸篓或回收站，核对实际文件路径、组数和容量，最后确认。按 X 或接受相似建议只会改变标记。
 5. **交付。** 需要继续精修时用复制原片，把已保留的素材送到新目录。想直接分享时选好照片按 E，选风格和边框，导出 JPEG 副本。
 
-## 手机上先挑，回电脑出片
+## 扫码浏览电脑图库
+
+<p><img src="docs/LiveGallery.png" width="32%" alt="手机浏览电脑相册">　<img src="docs/LivePhoto.png" width="32%" alt="手机选片时同步标记和星级"></p>
+
+以上为手机浏览器界面，使用公开相机样片与模拟目录演示。
+
+**电脑装好 v1.4 后，用 iPhone 或 Android 的相机扫码就能选片。** 无需手机应用、云端账号或往返导入清单。
+
+1. 电脑打开需要选片的文件夹。把两台设备连到同一可信私人网络。点击右上角二维码图标或「手机选片」。
+2. 在 Mac 选择「浏览电脑图库」，在 Windows 直接选择对应网卡。检查素材数量，点「共享当前图库」。共享包括本次导入的**全部**照片和视频，即使电脑当前只显示其中一部分。
+3. 手机扫码，在 Safari 或 Chrome 打开。电脑可以点「收起二维码」继续选片。共享状态和停止按钮会留在顶栏。
+4. 打开照片后左右滑动翻片，双击放大，再拖动查看细节。向上保留，向下待删。可关掉「自动下一张」。视频支持播放和拖动进度，使用下方按钮标记。点星星打分，点清零按钮取消星级。
+5. 手机写入后看右上角「已同步」。电脑改动通常约一秒传到前台手机页面。电脑可用 ⌘ Z 或 Ctrl Z 撤销。双方同时改同一项出现冲突时，页面会重新获取电脑的状态。若断网时提示操作未确认，请在重连后核对。
+6. 点电脑顶栏「停止共享」。在「待删除」逐张复核，检查配对文件和路径，最后由电脑确认移入废纸篓或回收站。手机没有删除文件的入口。电脑打开删除确认框后，手机不能再写入标记。
+
+### 共享边界与排查
+
+- 只提供本次图库的文件名、类型、配对状态、星级、标记及预览。照片由电脑重新生成 JPEG，最长边约 2048 像素，不提供照片原文件。视频按播放进度传送原视频字节，可能包含拍摄信息。手机浏览器仍会临时接收数据，无需把照片和视频保存进相册。视频能否播放取决于编码与浏览器。
+- 电脑仅在手动开启后生成本次专用的随机网址。局域网 HTTP 没有加密，同网内拿到链接的设备可浏览并修改标记，切勿转发。收起二维码会保持共享。手动停止、30 分钟到期、切换文件夹、重新扫描、确认删除或退出软件都会令旧网址失效。重新开启后需再扫码。
+- 若打不开，请检查电脑是否休眠，两台设备是否处于同一个可互访的局域网，桌面网卡是否选对。访客网络可能隔离设备。请在系统里允许拾光使用本地网络，Windows 防火墙只允许专用网络。共享入口使用 TCP 49383。请勿把端口转发到公网。
+
+## 手机本地选片
 
 <p><img src="docs/iPhone.png" width="28%" alt="iPhone 首页">　<img src="docs/Mobile.png" width="28%" alt="手机添加尼康参数边框">　<img src="docs/Mobile-Grade.png" width="28%" alt="手机调色建议与亮度直方图"></p>
 
-### 免安装扫码
-
-1. 手机和电脑连接同一个可信的私人 Wi-Fi。打开桌面端拾光，点右上角「手机选片」或二维码图标，选择本机网卡并开启手机入口。
-2. 用相机扫码打开网页，选择手机相册里的照片和视频，或「从文件导入 RAW」。**手机端只读取手机上选中的素材**。电脑只提供网页界面，不会分享电脑文件夹，也不接收手机照片。
-3. 本地 HTTP 连接没有加密，请在可信网络使用。入口只在手动开启后有效，关闭窗口或 30 分钟后停止。保持手机标签页打开直到完成导出。重新打开时要再次选择本机文件，避免依赖浏览器长期保留照片权限。
+处理手机相册时，Mac 选「手机本地选片」，Windows 选「仅用手机选片」。没有打开电脑图库时，直接开启手机入口即可。这个入口使用 TCP 49382，只提供应用界面，不开放电脑素材，也不接收手机照片。关闭二维码窗口或满 30 分钟后停止。请在刷新手机页面前先完成导出。
 
 ### 独立使用
+
+[下载 v1.3 独立手机版](https://github.com/yujingkun1/LumaCull/releases/tag/v1.3.0)。浏览电脑图库使用最新版桌面端生成的二维码。
 
 - **Android** 至少需要 Android 9，建议更新系统 WebView。下载本仓库发布页中的 `LumaCull-Android.apk`，通过系统安装界面打开。运行时无需桌面端。系统文件选择器可多选，导出时可指定保存位置。
 - **iPhone 和 iPad** 通过扫码即可使用。独立运行版本需要 iOS 16 或更高版本和 Apple 开发签名。`LumaCull-iOS.zip` 内有完整的 Xcode 工程、未签名 IPA 及安装说明。需要自行签名时可参考 [iOS 说明](mobile/ios/README.md)。此包无法直接点按安装。
@@ -44,9 +63,9 @@
 - 点「调色」设置风格、强度、边框、字段开关和文字，按「存为预设」命名。在「预设」页可以导入、收藏、管理及导出。多选照片后可以直接套用预设。单张导出 JPEG，多张导出 ZIP，每个压缩包最多 512 MiB，超大照片建议选 2560 像素并分批处理。
 - 两端通过 JSON 文件传递整套参数。预设保存在当前设备与应用中，请在重装、更换设备或清理浏览器数据之前导出备份。浏览器按站点地址保存数据，电脑的 IP 变化后需要重新导入。不同端的字体、显影和渲染实现存在差异。
 
-### 把手机标记带回电脑
+### 将手机本地选片清单带回电脑
 
-在手机「更多」里点「导出标记清单」，把 `LumaCull-list.txt` 用隔空投送、数据线等方式带回电脑。在电脑打开对应原片文件夹，再从「手机选片 → 导入手机选片清单」选择文件。**先核对匹配数，再确认导入**。整次导入可用 ⌘ Z 或 Ctrl Z 撤销。
+在手机「更多」里点「导出标记清单」，把 `LumaCull-list.txt` 用隔空投送、数据线等方式带回电脑。在电脑打开对应原片文件夹，在「手机选片」中选择本地模式，再点「导入手机选片清单」。**先核对匹配数，再确认导入**。整次导入可用 ⌘ Z 或 Ctrl Z 撤销。
 
 只匹配能够唯一对应的同名、同字节数文件。配对的两份文件合并为一次操作。只带回保留标记与更高的星级，忽略待复核、已有待删和冲突项。手机系统或聊天软件重命名、压缩或转换照片后，匹配可能失败。建议通过「文件」导入原件。清单里包含文件名和星级，分享前请检查。
 
@@ -153,6 +172,7 @@ python licenses.py
 
 - 安装 Windows 依赖后，从项目根目录运行 `python -B qa/cross_platform.py`。在 macOS 还会编译 Swift 验证器，交叉检查真实 JPEG 与预设文件。测试使用临时资料库和合成样片。
 - 为移动浏览器测试安装 Playwright 与 WebKit / Chromium，运行 `node qa/mobile_ui.cjs`。端到端测试覆盖实际导入、复核、预设和 JPEG / ZIP 导出。
+- 在 macOS 上安装 Windows 版 Python 测试依赖、Playwright、WebKit、Chromium 和带 libx264 的 FFmpeg 后，运行 `python -B qa/live_e2e.py mac` 和 `python -B qa/live_e2e.py windows`。这两项分别启动 Swift 测试进程和 Qt 桌面端，通过回环地址验证扫码、视频、标记同步和原片保护。只检查协议时可加 `--protocol-only`。单独运行双浏览器的 5,000 张照片负载测试可加 `--large`。
 - Android 项目位于 `mobile/android`，使用 JDK 17、Android SDK 35 和 Gradle Wrapper。运行 `./gradlew assembleDebug connectedDebugAndroidTest` 可在模拟器上验证，运行 `./gradlew assembleRelease` 生成未签名包。使用本机 Android SDK 的 apksigner 签名，具体命令见 [签名脚本](scripts/sign-android.sh)。本机签名身份独立保存，未提交至仓库，发布更新时保留相同签名身份。
 - iOS 使用 Xcode 与 XcodeGen，运行 `mobile/ios/build.sh` 与 `mobile/ios/smoke.sh`。详细步骤见[手机端构建工作流](.github/workflows/mobile.yml)。
 - 手机版随包提供 [exifr](mobile/web/vendor/exifr.LICENSE.txt) 和 [fflate](mobile/web/vendor/fflate.LICENSE.txt) 的许可文本。
