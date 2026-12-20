@@ -162,8 +162,8 @@ h2{font-size:20px;font-weight:610}
 @media(max-height:700px){
   header{min-height:52px}#flags button{min-height:46px}#safe{margin-top:7px}
 }
-@media(orientation:landscape) and (max-height:540px) and (min-width:580px){
-  #viewer{display:grid;grid-template-columns:1fr 288px;grid-template-rows:1fr auto auto auto auto 1fr}
+@media(orientation:landscape) and (max-height:540px) and (min-width:480px){
+  #viewer{display:grid;grid-template-columns:minmax(0,1fr) 288px;grid-template-rows:1fr auto auto auto auto 1fr}
   #scene{grid-column:1;grid-row:1 / 7}
   #viewer>.row,#safe{grid-column:2}
   #context{grid-row:2;padding:0 6px 0 10px}
@@ -173,5 +173,12 @@ h2{font-size:20px;font-weight:610}
   #flags button{font-size:14px;gap:4px}
   #flags .i{width:18px}
   #toast.viewing{bottom:20px}
+}
+@media(orientation:landscape) and (max-height:270px){
+  header{min-height:44px}
+  .title p{display:none}
+  #rating button,#context button,#flags button{min-height:38px}
+  #safe{margin:5px 0 0}
+  #flags{padding-top:0}
 }
 @media(prefers-reduced-motion:reduce){*,:before,:after{animation:none!important}}

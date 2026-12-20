@@ -423,12 +423,22 @@
       URL.revokeObjectURL(entry.src); cachedBytes -= entry.size; cache.delete(id);
     }
   }
+  // Outside the initial grid, warm just one adjacent thumbnail after the
+  // current photo is decoded. Full previews and movies remain on demand.
+  let warm = null;
+  function warmNext() {
+    if (!viewing() || !connected || frozen || document.hidden || navigator.connection?.saveData) return;
+    const id = shown[position + 1];
+    if (id == null || rows[id]?.kind !== "photo" || cache.has(id) || tasks.has(id)) return;
+    warm = id;
+    thumbnail(id);
+  }
   async function thumbnail(id) {
     const controller = new AbortController();
     tasks.set(id, controller);
     try {
       const blob = await image("thumb/" + id, controller, 15000);
-      if (!tiles.has(id) || controller.signal.aborted) return;
+      if ((!tiles.has(id) && warm !== id) || controller.signal.aborted) return;
       cache.set(id, { src:URL.createObjectURL(blob), size:blob.size });
       cachedBytes += blob.size; paintImage(id); trim();
     } catch {
@@ -465,6 +475,10 @@
 
   let mediaRequest = null, previewUrl = "", zoom = 1, x = 0, y = 0;
   function clearScene() {
+    if (warm !== null) {
+      tasks.get(warm)?.abort();
+      warm = null;
+    }
     mediaRequest?.abort(); mediaRequest = null;
     const video = scene.querySelector("video");
     if (video) {
@@ -515,7 +529,7 @@
       img.alt = item.name; img.draggable = false;
       await img.decode();
       if (mediaRequest !== controller) return;
-      scene.replaceChildren(img); transform();
+      scene.replaceChildren(img); transform(); warmNext();
     } catch {
       if (mediaRequest === controller) problem("无法加载大图，仍可切换素材");
     }

@@ -96,6 +96,15 @@ async function check(engine) {
     await tap("reset");
     await tile(1).tap();
     await waitPreview();
+    const portrait = page.viewportSize();
+    await page.setViewportSize({width:568,height:320});
+    await page.waitForFunction(() => {
+      const photo = document.querySelector("#scene").getBoundingClientRect();
+      const controls = document.querySelector("#flags").getBoundingClientRect();
+      return photo.height >= 210 && photo.width >= 245 && photo.right <= controls.left + 1 &&
+        controls.right <= innerWidth && controls.bottom <= innerHeight;
+    });
+    await page.setViewportSize(portrait);
     assert((await find("#safe").innerText()).includes("电脑确认"));
     assert((await find("#title").innerText()).includes("DSC_2"));
     await tap("prev");
