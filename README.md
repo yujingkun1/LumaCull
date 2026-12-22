@@ -2,7 +2,7 @@
 
 拾光用于从整张存储卡里找出值得保留的照片和视频。先在本地完成粗选、连拍比较和复核，随后把选片送进 Lightroom、Photoshop，或者直接导出一张带拍摄参数的分享图。
 
-[下载桌面版](https://github.com/yujingkun1/LumaCull/releases/latest)　·　[八款参数边框实拍对照](docs/Frames.jpg)　·　[调色界面](docs/Color.png)　·　[实时选片验收记录](docs/Verification-1.4.md)　·　[v1.3 验收记录](docs/Verification-1.3.md)
+[下载桌面版](https://github.com/yujingkun1/LumaCull/releases/latest)　·　[八款参数边框实拍对照](docs/Frames.jpg)　·　[调色界面](docs/Color.png)　·　[批量复制验收记录](docs/Verification-1.5.md)　·　[实时选片验收记录](docs/Verification-1.4.md)　·　[v1.3 验收记录](docs/Verification-1.3.md)
 
 ## 第一次使用
 
