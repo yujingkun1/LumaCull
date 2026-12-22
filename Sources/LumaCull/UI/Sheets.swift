@@ -19,6 +19,7 @@ struct Sheets: View {
         case .phone: "手机选片"
         case .export, .proofs: "导出"
         case .trash: "确认移入废纸篓"
+        case .copyPicks: "复制已保留"
         case .external: "外部模型评分"
         case .recovery: "恢复记录"
         case .people: "人物管理"
@@ -37,6 +38,7 @@ struct Sheets: View {
             case .color, .quick: EmptyView()
             case .shortcuts: shortcuts
             case .trash: trash
+            case .copyPicks: PickCopySheet(s:s)
             case .export, .proofs: export
             case .settings: settings
             case .phone: PhoneSheet(s:s)
@@ -182,9 +184,14 @@ struct Sheets: View {
                 Text("\(chosen.reduce(0) { $0 + $1.files.count }) 个文件   ·   \(bytes(chosen.reduce(0) { $0 + $1.bytes }))").mono()
                 Spacer()
                 Button("选择目标文件夹…") {
-                    s.pending = chosen
-                    s.dismiss()
-                    DispatchQueue.main.asyncAfter(deadline:.now()+0.25) { s.openPanel(destination:true) }
+                    let originalSession = s.session
+                    let picks = exportMode == 1 ? s.pickCopyPlan(filtered:false) : nil
+                    guard let folder = CopyFolder.choose(prompt:"复制到这里"), s.panel == which, originalSession == s.session else { return }
+                    if let picks {
+                        if let error = s.confirmPickCopy(picks,to:folder) { s.showErrors([error]) }
+                    } else {
+                        s.copyOriginals(chosen,to:folder)
+                    }
                 }.buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base)).disabled(chosen.isEmpty)
             }
             }

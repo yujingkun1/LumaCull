@@ -694,7 +694,14 @@ def _trash_one(shot: Shot, stamps: list[Stamp]) -> None:
         raise
 
 
-def _export_one(shot: Shot, stamps: list[Stamp], destination: Path) -> None:
+def _export_one(shot: Shot, stamps: list[Stamp], destination: Path, reserve_xmp=False) -> None:
+    def check_sidecar():
+        if reserve_xmp and shot.raw:
+            sidecar = (destination / shot.raw.name).with_suffix(".xmp")
+            if os.path.lexists(sidecar) or os.path.lexists(sidecar.with_suffix(".XMP")):
+                raise ValueError("目标已有同名 XMP，已跳过整组")
+
+    check_sidecar()
     targets = [destination / p.name for p in shot.files]
     for target in targets:
         if os.path.lexists(target):
@@ -717,6 +724,7 @@ def _export_one(shot: Shot, stamps: list[Stamp], destination: Path) -> None:
                 if _stamp(os.fstat(original.fileno())) != stamp or stage.stat().st_size != stamp[2]:
                     raise ValueError("复制过程中文件已更改，请刷新")
             os.utime(stage, ns=(info.st_atime_ns, info.st_mtime_ns))
+        check_sidecar()
         for i, target in enumerate(targets):
             stage, file_id = copies[i]
             _directory(destination)
@@ -744,7 +752,7 @@ def _explain(error: Exception) -> str:
 
 
 def _process(shots: Iterable[Shot], root: Path, destination: Path | None,
-             progress: Progress) -> tuple[list[str], list[str]]:
+             progress: Progress, reserve_xmp=()) -> tuple[list[str], list[str]]:
     completed, failures = [], []
     try:
         root = _root(root)
@@ -762,7 +770,7 @@ def _process(shots: Iterable[Shot], root: Path, destination: Path | None,
             if destination is None:
                 _trash_one(shot, stamps)
             else:
-                _export_one(shot, stamps, _descend(destination, relative, create=True))
+                _export_one(shot, stamps, _descend(destination, relative, create=True), shot.id in reserve_xmp)
             completed.append(shot.id)
         except Exception as error:
             failures.append(f"{shot.name}  ·  {_explain(error)}")
@@ -776,7 +784,7 @@ def trash(shots: list[Shot], root: Path, progress: Progress = None) -> tuple[lis
 
 
 def export(shots: list[Shot], root: Path, destination: Path,
-           progress: Progress = None) -> tuple[list[str], list[str]]:
+           progress: Progress = None, *, reserve_xmp=()) -> tuple[list[str], list[str]]:
     if destination is None:
         return [], ["请选择导出目录"]
-    return _process(shots, root, destination, progress)
+    return _process(shots, root, destination, progress, reserve_xmp)

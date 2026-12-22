@@ -12,7 +12,7 @@ import traceback
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from threading import Event
 
 # Set the test profile before importing modules that resolve cache locations on import.
@@ -34,7 +34,7 @@ from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QAbstractScrollArea, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDateEdit,
     QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
-    QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton,
     QSizePolicy, QSlider, QSpinBox, QSplitter, QStackedWidget,
     QVBoxLayout, QWidget,
 )
@@ -224,6 +224,137 @@ def write_ratings(rows, root, destination, completed, ratings):
         except (ValueError, OSError) as error:
             skipped.append(f"{shot.name}  ·  未写入 XMP，{error}")
     return count, skipped
+
+
+class PickCopyDialog(QDialog):
+    """Review the current pick set. No destination is created before acceptance."""
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.owner = owner
+        self.destination = None
+        self.signature = None
+        self.changed = False
+        self.setWindowTitle("拾光  ·  复制已保留")
+        self.setFixedWidth(506)
+        self.setStyleSheet("""
+            QPushButton#primary:disabled { background:#33343a; border-color:#38393e; color:#9799a0; }
+            QRadioButton::indicator { width:12px; height:12px; border-radius:7px; border:1px solid #858790; }
+            QRadioButton::indicator:checked { background:#f5b563; border-color:#f5b563; }
+            QCheckBox::indicator:unchecked { border:1px solid #858790; border-radius:3px; }
+        """)
+        box = layout(self, margin=20, gap=12)
+        label(box, "复制已保留", "title")
+        _, scope = row(box)
+        self.everything, self.filtered = QRadioButton(), QRadioButton()
+        scope.addWidget(self.everything)
+        scope.addWidget(self.filtered)
+        self.everything.setChecked(True)
+        self.summary = label(box, "", "gold")
+        self.details = label(box, "", "sub")
+        label(box, "目标文件夹", "section")
+        _, target = row(box)
+        self.path = QLineEdit()
+        self.path.setReadOnly(True)
+        self.path.setPlaceholderText("请选择保存副本的位置")
+        target.addWidget(self.path, 1)
+        self.choose = button(target, "选择文件夹…", self.pick_folder)
+        _, create = row(box)
+        self.create = QCheckBox("新建子文件夹")
+        create.addWidget(self.create)
+        self.new_name = QLineEdit("已保留")
+        self.new_name.setAccessibleName("新建子文件夹名称")
+        self.new_name.setVisible(False)
+        create.addWidget(self.new_name, 1)
+        self.create.toggled.connect(self.new_name.setVisible)
+        self.create.toggled.connect(self.adjustSize)
+        self.xmp = QCheckBox()
+        self.xmp.setChecked(owner.db.read("xmp", False))
+        box.addWidget(self.xmp)
+        hint = label(box, "保留目录结构，RAW 与照片一起复制。同名冲突跳过整组，已有 XMP 不覆盖。原片和标记保持不变。", "sub")
+        hint.setWordWrap(True)
+        self.notice = label(box, "", "gold")
+        self.notice.setWordWrap(True)
+        self.notice.hide()
+        _, footer = row(box)
+        footer.addStretch()
+        self.cancel = button(footer, "取消", self.reject, "flat")
+        self.cancel.setDefault(True)
+        self.confirm = button(footer, "开始复制", self.accept, "primary")
+        self.confirm.setAutoDefault(False)
+        self.filtered.toggled.connect(self.select_scope)
+        self.sync()
+
+    def pick_folder(self):
+        target = QFileDialog.getExistingDirectory(self, "选择保存副本的文件夹",
+                                                   str(self.destination or self.owner.root.parent))
+        if target:
+            self.destination = Path(target)
+            self.path.setText(target)
+            self.path.setToolTip(target)
+            self.choose.setText("更改…")
+            self.sync()
+
+    def select_scope(self):
+        self.signature = None
+        self.changed = False
+        self.sync()
+
+    def message(self, text):
+        self.notice.setText(text)
+        self.notice.setVisible(bool(text))
+        if self.isVisible():
+            self.adjustSize()
+
+    def sync(self):
+        owner = self.owner
+        picks = [s for s in owner.shots if owner.marks.get(s.id, (0, 0))[0] == 1]
+        visible = [s for s in picks if s.id in owner.pos]
+        self.everything.setText(f"全部已保留    {len(picks):,} 项")
+        self.filtered.setText(f"当前筛选的已保留    {len(visible):,} 项")
+        rows = visible if self.filtered.isChecked() else picks
+        state = {s.id: owner.marks[s.id] for s in rows}
+        if self.signature is not None and self.signature != state:
+            self.changed = True
+        self.signature, self.rows = state, rows
+        photos = sum(s.kind == "photo" for s in rows)
+        pairs = sum(len(s.files) == 2 for s in rows)
+        count = sum(len(s.files) for s in rows)
+        total = file_size(sum(s.size for s in rows))
+        rated = sum(bool(s.raw and state[s.id][1]) for s in rows)
+        self.summary.setText(f"{len(rows):,} 项素材    ·    {count:,} 个原片文件    ·    {total}")
+        self.details.setText(f"照片 {photos:,} 张，其中 RAW 配对 {pairs:,} 组    ·    视频 {len(rows)-photos:,} 段")
+        self.xmp.setText(f"为已评星的 RAW 副本附加星级 XMP（{rated:,} 个）")
+        self.xmp.setEnabled(bool(rated))
+        self.confirm.setEnabled(bool(rows) and self.destination is not None)
+        self.confirm.setText("核对更新" if self.changed else f"复制 {len(rows):,} 项")
+        self.message("此范围内没有已保留素材。" if not rows else
+                     "保留标记或星级已变化，请核对最新数量。" if self.changed else "")
+
+    def accept(self):
+        self.sync()
+        if not self.rows or self.destination is None:
+            return
+        if self.changed:
+            self.changed = False
+            self.sync()
+            self.message("已更新复制范围，确认无误后再开始复制。")
+            return
+        name = self.new_name.text().strip() if self.create.isChecked() else None
+        try:
+            parent = engine._root(self.destination)
+            if name is not None:
+                if (not name or name.endswith(".") or PureWindowsPath(name).is_reserved()
+                        or any(c in '<>:"/\\|?*' or ord(c) < 32 for c in name)):
+                    raise ValueError("请输入有效的子文件夹名称。")
+                if os.path.lexists(parent / name):
+                    raise ValueError("此名称已存在，请换一个名称或直接选择已有文件夹。")
+            elif parent.samefile(self.owner.root):
+                raise ValueError("请选择其他目标文件夹，或勾选新建子文件夹。")
+        except (OSError, ValueError) as exc:
+            self.message(str(exc))
+            return
+        self.owner.process(self.rows, parent, include_xmp=self.xmp.isChecked(), new_folder=name)
+        super().accept()
 
 
 class Catalog:
@@ -727,6 +858,7 @@ class Video(QWidget):
 
 class Window(QMainWindow):
     live_command = Signal(object)
+    picks_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -893,6 +1025,7 @@ class Window(QMainWindow):
         self.context_note = label(self.context, "", "sub", 1)
         self.batch_reject = button(self.context, "标记建议待删", self.mark_similar, "bad")
         self.batch_keep = button(self.context, "全部标为保留", self.keep_top, "good")
+        self.copy_picks_button = button(self.context, "复制已保留…", self.copy_picks, "primary")
         self.clear_reject = button(self.context, "撤销这些标记", self.unreject)
         self.trash_button = button(self.context, "移到回收站…", self.trash_dialog, "danger")
         self.split = QSplitter(HORIZONTAL)
@@ -1421,7 +1554,9 @@ class Window(QMainWindow):
                                f"{'分析中' if self.ai_running else '已分析'}   {len(self.analyses):,} / {np:,}")
         self.progress.setRange(0, max(1, np))
         self.progress.setValue(len(self.analyses))
-        self.tools.setVisible(self.page in SMART or self.page == "reject")
+        self.tools.setVisible(self.page in SMART or self.page in ("pick", "reject"))
+        self.copy_picks_button.setVisible(self.page == "pick")
+        self.copy_picks_button.setEnabled(bool(keep) and not busy)
         self.page_label.setText(PAGES[self.page])
         self.mode.setEnabled(self.page not in SMART)
         self.order.setEnabled(self.page not in ("top", "similar"))
@@ -1439,7 +1574,8 @@ class Window(QMainWindow):
         self.person_button.setText(self.person_name(self.person) if self.person else "选择人物")
         self.person_button.setEnabled(bool(self.people))
         self.rename_button.setVisible(self.page == "person" and bool(self.person))
-        descriptions = {"top": "按 AI 评分排序，已跳过待删照片", "similar": f"{len(self.groups)} 组   ·   优选和已保留项受保护",
+        descriptions = {"pick": f"当前显示 {len(self.pos):,} / {keep:,} 项    ·    复制原片并保留 RAW 配对",
+                        "top": "按 AI 评分排序，已跳过待删照片", "similar": f"{len(self.groups)} 组   ·   优选和已保留项受保护",
                         "person": "本机聚类，可能有误认", "reject": "复核当前结果，按 U 可取消标记"}
         msg = descriptions.get(self.page, "按本机分析结果筛选")
         if self.page in SMART and self.ai_running:
@@ -1733,6 +1869,7 @@ class Window(QMainWindow):
             self.refresh()
         else:
             self.update_labels()
+        self.picks_changed.emit()
         return True
 
     def undo_mark(self):
@@ -1820,6 +1957,18 @@ class Window(QMainWindow):
             if all(s.id in self.items and self.marks.get(s.id, (0, 0))[0] == -1 for s in rows):
                 self.process(rows)
 
+    def copy_picks(self):
+        if self.io or self.scanning or not self.root:
+            return
+        self.stop_slides()
+        dialog = PickCopyDialog(self)
+        self.picks_changed.connect(dialog.sync)
+        try:
+            dialog.exec()
+        finally:
+            self.picks_changed.disconnect(dialog.sync)
+            dialog.deleteLater()
+
     def export_menu(self):
         menu = QMenu(self)
         choices = [("当前选择", [self.items[k] for k in self.selected if k in self.items]),
@@ -1828,7 +1977,10 @@ class Window(QMainWindow):
         for name, rows in choices:
             option = menu.addAction(f"{name}    {len(rows):,}")
             option.setEnabled(bool(rows))
-            option.triggered.connect(lambda _=False, shots=rows: self.export(shots))
+            if name == "全部已保留":
+                option.triggered.connect(self.copy_picks)
+            else:
+                option.triggered.connect(lambda _=False, shots=rows: self.export(shots))
         menu.addSeparator()
         menu.addAction("导出联系表…    Ctrl+Shift+P", self.contact_sheet)
         menu.addAction("导入手机选片清单…", self.import_phone_list)
@@ -1868,7 +2020,7 @@ class Window(QMainWindow):
         if directory:
             self.process(rows, Path(directory))
 
-    def process(self, rows, destination=None):
+    def process(self, rows, destination=None, *, include_xmp=None, new_folder=None):
         if self.io or self.scanning or not rows:
             return
         if not destination and (self.page != "reject" or any(self.marks.get(s.id, (0, 0))[0] != -1 for s in rows)):
@@ -1884,7 +2036,7 @@ class Window(QMainWindow):
         self.notify(f"正在{task}…")
         epoch, root = self.epoch, self.root
         ratings = {}
-        if destination and self.db.read("xmp", False):
+        if destination and (self.db.read("xmp", False) if include_xmp is None else include_xmp):
             ratings = {s.id: self.marks.get(s.id, (0, 0))[1] for s in rows if s.raw}
 
         def progress(n):
@@ -1893,8 +2045,16 @@ class Window(QMainWindow):
 
         def run():
             if destination:
-                done, failures = engine.export(rows, root, destination, progress)
-                sidecars, warnings = write_ratings(rows, root, destination, done, ratings)
+                target = destination
+                if new_folder is not None:
+                    target = engine._root(destination) / new_folder
+                    target.mkdir(exist_ok=False)
+                if include_xmp:
+                    rated = {key for key, stars in ratings.items() if stars}
+                    done, failures = engine.export(rows, root, target, progress, reserve_xmp=rated)
+                else:
+                    done, failures = engine.export(rows, root, target, progress)
+                sidecars, warnings = write_ratings(rows, root, target, done, ratings)
                 return done, failures, sidecars, warnings
             if sharing:
                 sharing.wait_for_readers()

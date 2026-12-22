@@ -87,6 +87,7 @@ final class LumaApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let file = build("文件")
         file.addItem(withTitle:"打开文件夹…",action:#selector(open),keyEquivalent:"o").target = self
         file.addItem(withTitle:"重新扫描",action:#selector(rescan),keyEquivalent:"r").target = self
+        file.addItem(withTitle:"复制已保留…",action:#selector(copyPicks),keyEquivalent:"").target = self
         file.addItem(withTitle:"复制原片…",action:#selector(export),keyEquivalent:"e").target = self
         file.addItem(withTitle:"从废纸篓恢复…",action:#selector(recovery),keyEquivalent:"").target = self
         let quick = file.addItem(withTitle:"预设导出…",action:#selector(batch),keyEquivalent:"e")
@@ -115,6 +116,11 @@ final class LumaApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func recovery() { if studio.panel == nil { studio.show(.recovery) } }
     @objc func proofs() { if studio.panel == nil, studio.root != nil { studio.show(.proofs) } }
     @objc func batch() { if studio.panel == nil, studio.root != nil { studio.show(.quick) } }
+    @objc func copyPicks() {
+        guard studio.panel == nil else { return }
+        if studio.tally.picks == 0 { studio.toast("请先按 P 标记要保留的素材"); return }
+        studio.show(.copyPicks)
+    }
     @objc func export() { if studio.panel == nil, studio.root != nil { studio.show(.export) } }
 
     func key(_ event:NSEvent) -> Bool {

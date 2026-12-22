@@ -3,7 +3,7 @@ import AppKit
 import Combine
 
 enum Panel: String, Identifiable {
-    case shortcuts, phone, trash, export, proofs, external, settings, recovery, people, errors, color, quick
+    case shortcuts, phone, trash, copyPicks, export, proofs, external, settings, recovery, people, errors, color, quick
     var id: String { rawValue }
 }
 
@@ -176,17 +176,17 @@ final class Studio: @preconcurrency ObservableObject {
     func reveal(_ asset: Asset) {
         NSWorkspace.shared.activateFileViewerSelecting(asset.files.map(\.url))
     }
-    func openPanel(destination: Bool = false) {
+    func openPanel() {
         guard !blocked else { return }
         let p = NSOpenPanel()
         p.canChooseDirectories = true
         p.canChooseFiles = false
         p.allowsMultipleSelection = false
-        p.canCreateDirectories = destination
-        p.prompt = destination ? "复制到这里" : "打开文件夹"
-        p.message = destination ? "保留原始文件名和子目录，不覆盖已有文件。" : "直接浏览本地素材，原片保留在当前目录。"
+        p.canCreateDirectories = false
+        p.prompt = "打开文件夹"
+        p.message = "直接浏览本地素材，原片保留在当前目录。"
         guard p.runModal() == .OK, let url = p.url else { return }
-        if destination { export(to:url) } else { open(url) }
+        open(url)
     }
 
     func rebuild() {

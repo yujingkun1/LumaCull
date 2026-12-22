@@ -206,3 +206,91 @@ extension IOTests {
         #expect(try String(contentsOf:sourceSidecar,encoding:.utf8) == "original")
     }
 }
+
+@Suite("Copy kept originals")
+@MainActor
+struct PickCopyTests {
+    private func setup(_ f:Fixture) throws -> Studio {
+        for file in ["trip/DSC_2.NEF","trip/DSC_2.JPG","trip/DSC_2.xmp","DSC_3.MOV","DSC_4.JPG","DSC_5.JPG"] {
+            try f.file(file,file)
+        }
+        let s = Studio(catalog:Catalog(directory:f.root))
+        s.root = f.source
+        s.assets = try f.scan()
+        s.byID = Dictionary(uniqueKeysWithValues:s.assets.map { ($0.id,$0) })
+        s.recount()
+        s.applyFilters()
+        s.changeMarks(Set(s.assets.prefix(2).map(\.id))) { $0.flag = .pick; $0.stars = 4 }
+        s.changeMarks([s.assets[2].id]) { $0.flag = .reject }
+        s.shelf(.picks)
+        s.filters.pane = .photos
+        s.applyFilters()
+        s.show(.copyPicks)
+        return s
+    }
+
+    @Test("Whole folder ignores focus and pane, filtered scope honors both kind and rating")
+    func whole() async throws {
+        let f = try Fixture()
+        let s = try setup(f)
+        defer { s.catalog.flush(); f.cleanup() }
+        let plan = s.pickCopyPlan(filtered:false)
+        #expect(plan.total == 2 && plan.visible == 1 && plan.pairs == 1 && plan.files == 3)
+        #expect(s.pickCopyPlan(filtered:true).items.count == 1)
+        s.filters.minStars = 5
+        s.applyFilters()
+        #expect(s.pickCopyPlan(filtered:true).items.isEmpty)
+        #expect(s.confirmPickCopy(plan,to:f.source) != nil)
+        s.includeXMP = true
+        #expect(s.confirmPickCopy(plan,to:f.destination) == nil)
+        while s.blocked { try await Task.sleep(for:.milliseconds(10)) }
+        for path in ["trip/DSC_2.JPG","trip/DSC_2.NEF","DSC_3.MOV"] {
+            #expect(try Data(contentsOf:f.destination.appendingPathComponent(path)) == Data(path.utf8))
+        }
+        #expect(try String(contentsOf:f.destination.appendingPathComponent("trip/DSC_2.xmp"),encoding:.utf8).contains("Rating"))
+        #expect(!f.exists(f.destination.appendingPathComponent("DSC_4.JPG")))
+        #expect(!f.exists(f.destination.appendingPathComponent("DSC_5.JPG")))
+        #expect(s.tally.picks == 2 && s.tally.rejected == 1)
+        #expect(try f.scan().map(\.id) == s.assets.map(\.id))
+    }
+
+    @Test("Cancel, stale phone edits, changed XMP and different sessions never start copying")
+    func stale() throws {
+        let f = try Fixture()
+        let s = try setup(f)
+        defer { s.catalog.flush(); f.cleanup() }
+        s.includeXMP = true
+        let plan = s.pickCopyPlan(filtered:false)
+        s.dismiss()
+        #expect(s.confirmPickCopy(plan,to:f.destination) != nil)
+        s.show(.copyPicks)
+        s.changeMarks([s.assets[0].id]) { $0.stars = 2 }
+        #expect(s.confirmPickCopy(plan,to:f.destination) != nil)
+        s.includeXMP = false
+        s.changeMarks([s.assets[0].id]) { $0.flag = .reject }
+        s.changeMarks([s.assets[3].id]) { $0.flag = .pick }
+        #expect(s.tally.picks == plan.total)
+        #expect(s.confirmPickCopy(plan,to:f.destination) != nil)
+        let fresh = s.pickCopyPlan(filtered:false)
+        s.stopWork()
+        #expect(s.confirmPickCopy(fresh,to:f.destination) != nil)
+        #expect(!s.blocked)
+        #expect(try f.fm.contentsOfDirectory(atPath:f.destination.path).isEmpty)
+    }
+
+    @Test("Filtered copy preserves both parts of a pair on a destination collision")
+    func filtered() async throws {
+        let f = try Fixture()
+        let s = try setup(f)
+        defer { s.catalog.flush(); f.cleanup() }
+        let existing = try f.file("trip/DSC_2.NEF","keep",in:f.destination)
+        let plan = s.pickCopyPlan(filtered:true)
+        #expect(plan.items.count == 1 && plan.videos == 0)
+        #expect(s.confirmPickCopy(plan,to:f.destination) == nil)
+        while s.blocked { try await Task.sleep(for:.milliseconds(10)) }
+        #expect(try Data(contentsOf:existing) == Data("keep".utf8))
+        #expect(!f.exists(f.destination.appendingPathComponent("trip/DSC_2.JPG")))
+        #expect(!f.exists(f.destination.appendingPathComponent("DSC_3.MOV")))
+        #expect(!s.errors.isEmpty && s.tally.picks == 2)
+    }
+}

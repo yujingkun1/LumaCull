@@ -8,7 +8,7 @@ struct Browser: View {
     var body: some View {
         VStack(spacing:0) {
             toolbar
-            if filter.shelf.smart || filter.shelf == .rejected { contextBar }
+            if filter.shelf.smart || filter.shelf == .rejected || filter.shelf == .picks { contextBar }
             Rule()
             if s.assets.isEmpty {
                 EmptyMessage(icon:"folder",title:"这个文件夹没有可浏览的素材",text:"可在设置里开启「包含子文件夹」，然后重新扫描。")
@@ -89,7 +89,16 @@ struct Browser: View {
     }
     @ViewBuilder private var contextBar: some View {
         HStack(spacing:12) {
-            if filter.shelf == .rejected {
+            if filter.shelf == .picks {
+                Image(systemName:"flag.fill").foregroundStyle(Palette.green)
+                Text("已保留 \(s.tally.picks) 项").fontWeight(.semibold)
+                Text(s.matches.count == s.tally.picks ? "RAW 与配对照片一起复制" : "当前显示 \(s.matches.count) 项")
+                    .foregroundStyle(Palette.muted).lineLimit(1)
+                Spacer()
+                Button { s.show(.copyPicks) } label: { Label("复制已保留…",systemImage:"folder.badge.plus") }
+                    .buttonStyle(ActionStyle(fill:Palette.gold,ink:Palette.base))
+                    .disabled(s.tally.picks == 0).help("选择文件夹，批量复制已保留的原片与视频")
+            } else if filter.shelf == .rejected {
                 Image(systemName:"trash").foregroundStyle(Palette.red)
                 Text("正在复核 \(s.matches.count) / \(s.tally.rejected) 项").fontWeight(.semibold)
                 Text("按 U 撤销所选标记").foregroundStyle(Palette.muted)
@@ -137,6 +146,8 @@ struct Browser: View {
     @ViewBuilder private var empty: some View {
         if filter.shelf.smart && (s.aiWorking || s.aiPhase != nil) {
             EmptyMessage(icon:"sparkles",title:s.aiPhase ?? "正在本机分析照片",text:"已分析 \(s.tally.analyzed) / \(s.tally.photos) 张，其他素材仍可正常浏览。")
+        } else if filter.shelf == .picks && s.tally.picks == 0 {
+            EmptyMessage(icon:"flag",title:"还没有保留的素材",text:"浏览时按 P 标记保留，之后可以在这里一起复制。")
         } else if filter.shelf == .rejected && !filter.narrowed && s.tally.rejected == 0 {
             EmptyMessage(icon:"checkmark.circle",title:"没有待删除的素材",text:"浏览时按 X 标记，在这里复核并移入废纸篓。")
         } else if filter.shelf == .similar {

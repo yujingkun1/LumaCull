@@ -27,6 +27,19 @@ func runUISmoke(_ s: Studio, window: NSWindow, path: String) {
         window.setContentSize(.init(width:1290,height:790))
         while s.scanning { try? await Task.sleep(for:.milliseconds(80)) }
         guard !s.assets.isEmpty else { await snap("welcome"); NSApp.terminate(nil); return }
+        if ProcessInfo.processInfo.environment["LUMACULL_PICKS_SNAPSHOT"] != nil {
+            window.setContentSize(.init(width:1030,height:655))
+            s.changeMarks(Set(s.assets.map(\.id))) { $0.flag = .pick; $0.stars = 4 }
+            s.shelf(.picks)
+            await snap("picks")
+            s.show(.copyPicks)
+            await snap("copy-picks")
+            s.dismiss()
+            try? await Task.sleep(for:.milliseconds(400))
+            precondition(!s.blocked && s.panel == nil)
+            NSApp.terminate(nil)
+            return
+        }
         if ProcessInfo.processInfo.environment["LUMACULL_LIVE_SNAPSHOT"] != nil {
             window.setContentSize(.init(width:1030,height:655))
             s.show(.phone)

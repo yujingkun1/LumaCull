@@ -291,12 +291,10 @@ extension Studio {
         }
     }
 
-    func export(to url: URL) {
-        guard !blocked, let root, !pending.isEmpty else { return }
-        let items = pending
-        pending = []
+    func copyOriginals(_ items:[Asset], to url:URL, label:String = "复制原片") {
+        guard !blocked, let root, !items.isEmpty else { return }
         let ratings = includeXMP ? Dictionary(uniqueKeysWithValues:items.map { ($0.id,entries[$0.id]?.mark.stars ?? 0) }) : [:]
-        performIO(label:"复制原片", items:items.count, operation:.export) { progress in
+        performIO(label:label, items:items.count, operation:.export) { progress in
             LibraryIO.export(items,root:root,to:url,ratings:ratings,progress:progress)
         }
     }
