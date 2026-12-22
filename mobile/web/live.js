@@ -659,8 +659,10 @@
       case "undo": undo(); break;
     }
   });
+  const flagKeys = { a:"pick", s:"reject", d:"none", p:"pick", x:"reject", u:"none" };
   document.addEventListener("keydown", event => {
-    if (frozen || $("sheet").open || !viewing()) return;
+    if (frozen || $("sheet").open || !viewing() || event.isComposing || event.altKey ||
+        event.target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
     const k = event.key.toLowerCase();
     if (event.ctrlKey || event.metaKey) {
       if (k === "z") { event.preventDefault(); undo(); }
@@ -668,7 +670,7 @@
     }
     if (k === "escape") back();
     else if (k === "arrowleft" || k === "arrowright") step(k === "arrowleft" ? -1 : 1);
-    else if (["p","x","u"].includes(k)) enqueue("flag", { p:"pick", x:"reject", u:"none" }[k]);
+    else if (!event.repeat && !event.shiftKey && Object.hasOwn(flagKeys, k)) enqueue("flag", flagKeys[k]);
     else if (/^[0-5]$/.test(k)) enqueue("stars", +k);
   });
   schedule(0);

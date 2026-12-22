@@ -84,7 +84,15 @@ async function check(engine) {
     await tap("tiles", "view", 0);
     await el("#scene canvas").waitFor();
     await tap("viewFoot", "rate", 4);
-    await tap("viewFoot", "mark", "reject");
+    await page.keyboard.down("a");
+    await page.keyboard.down("a"); // Auto-repeat must not mark the next frame.
+    await page.keyboard.up("a");
+    assert((await el("#viewHead").innerText()).includes("旅行_3"));
+    await page.keyboard.press("ArrowLeft");
+    await el('#viewFoot [data-act="mark"][data-val="pick"][aria-pressed="true"]').waitFor();
+    await page.keyboard.press("d");
+    assert.equal(await el('#viewFoot [data-act="mark"][aria-pressed="true"]').count(), 0);
+    await page.keyboard.press("s");
     assert((await el("#viewHead").innerText()).includes("旅行_3"));
     await tap("viewHead", "back");
     await tap("nav", "page", "reject");

@@ -1,6 +1,21 @@
 import AppKit
 import SwiftUI
 
+enum ReviewShortcut: Equatable {
+    case mark(Flag), slideshow
+
+    init?(key: String, modifiers: NSEvent.ModifierFlags, repeating: Bool) {
+        guard !repeating, modifiers.intersection([.option, .control, .command]).isEmpty else { return nil }
+        switch key.lowercased() {
+        case "s" where modifiers.contains(.shift): self = .slideshow
+        case "a", "p": self = .mark(.pick)
+        case "s", "x": self = .mark(.reject)
+        case "d", "u": self = .mark(.neutral)
+        default: return nil
+        }
+    }
+}
+
 @main
 @MainActor
 final class LumaApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -118,7 +133,7 @@ final class LumaApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func batch() { if studio.panel == nil, studio.root != nil { studio.show(.quick) } }
     @objc func copyPicks() {
         guard studio.panel == nil else { return }
-        if studio.tally.picks == 0 { studio.toast("请先按 P 标记要保留的素材"); return }
+        if studio.tally.picks == 0 { studio.toast("请先按 A 标记要保留的素材"); return }
         studio.show(.copyPicks)
     }
     @objc func export() { if studio.panel == nil, studio.root != nil { studio.show(.export) } }
@@ -165,12 +180,16 @@ final class LumaApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case 115: s.focus(s.matches[s.active].first)
         case 119: s.focus(s.matches[s.active].last)
         default:
+            if let shortcut = ReviewShortcut(key:k, modifiers:mods, repeating:event.isARepeat) {
+                switch shortcut {
+                case .mark(let flag): s.flag(flag)
+                case .slideshow: s.toggleSlideShow()
+                }
+                return true
+            }
             guard !event.isARepeat else { return true }
             switch k {
             case "e": s.openColor()
-            case "p": s.flag(.pick)
-            case "x": s.flag(.reject)
-            case "u": s.flag(.neutral)
             case "0","1","2","3","4","5": s.stars(Int(k) ?? 0)
             case "i": s.inspector.toggle(); s.update()
             case "c": s.compare()
@@ -178,7 +197,6 @@ final class LumaApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case "g": s.exitViewer()
             case "f": window.toggleFullScreen(nil)
             case "m": s.muted.toggle(); s.update()
-            case "s": s.toggleSlideShow()
             default: return false
             }
         }

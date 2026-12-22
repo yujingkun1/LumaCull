@@ -101,7 +101,7 @@ struct Browser: View {
             } else if filter.shelf == .rejected {
                 Image(systemName:"trash").foregroundStyle(Palette.red)
                 Text("正在复核 \(s.matches.count) / \(s.tally.rejected) 项").fontWeight(.semibold)
-                Text("按 U 撤销所选标记").foregroundStyle(Palette.muted)
+                Text("按 D 清除所选标记").foregroundStyle(Palette.muted)
                 Spacer()
                 Button("移入废纸篓…") { s.requestTrash() }
                     .buttonStyle(ActionStyle(fill:Palette.red,ink:Palette.base)).disabled(s.matches.count == 0 || s.indexing && filter.hasDates)
@@ -147,9 +147,9 @@ struct Browser: View {
         if filter.shelf.smart && (s.aiWorking || s.aiPhase != nil) {
             EmptyMessage(icon:"sparkles",title:s.aiPhase ?? "正在本机分析照片",text:"已分析 \(s.tally.analyzed) / \(s.tally.photos) 张，其他素材仍可正常浏览。")
         } else if filter.shelf == .picks && s.tally.picks == 0 {
-            EmptyMessage(icon:"flag",title:"还没有保留的素材",text:"浏览时按 P 标记保留，之后可以在这里一起复制。")
+            EmptyMessage(icon:"flag",title:"还没有保留的素材",text:"浏览时按 A 标记保留，之后可以在这里一起复制。")
         } else if filter.shelf == .rejected && !filter.narrowed && s.tally.rejected == 0 {
-            EmptyMessage(icon:"checkmark.circle",title:"没有待删除的素材",text:"浏览时按 X 标记，在这里复核并移入废纸篓。")
+            EmptyMessage(icon:"checkmark.circle",title:"没有待删除的素材",text:"浏览时按 S 标记，在这里复核并移入废纸篓。")
         } else if filter.shelf == .similar {
             EmptyMessage(icon:"square.on.square",title:"没有找到符合条件的相似组",text:"每组至少需要两张照片符合当前条件。")
         } else {
@@ -169,7 +169,7 @@ struct Browser: View {
                 }
                 Spacer()
                 if count > 0 {
-                    Glyph(photo ? "play.rectangle" : "play.fill",photo ? "幻灯播放  S" : "立即播放") {
+                    Glyph(photo ? "play.rectangle" : "play.fill",photo ? "幻灯播放  ⇧ S" : "立即播放") {
                         if photo { s.toggleSlideShow() }
                         else { s.view(s.active == .video ? s.current : s.matches.videos.first); s.playing = true; s.update() }
                     }

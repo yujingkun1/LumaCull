@@ -22,7 +22,7 @@ struct Viewer: View {
                         Button(s.zoom == 0 ? "适应" : "\(Int(s.zoom*100))%") { s.zoom = s.zoom == 0 ? 1 : 0; s.update() }
                             .buttonStyle(ActionStyle(fill:Palette.lifted,horizontal:8)).help("适应窗口 / 100%  Z")
                         Glyph("plus.magnifyingglass","放大") { s.zoom = min(8,s.zoom == 0 ? 1 : s.zoom*1.5); s.update() }
-                        Glyph(s.slideShow ? "pause.fill" : "play.fill","幻灯播放  S",selected:s.slideShow) { s.toggleSlideShow() }
+                        Glyph(s.slideShow ? "pause.fill" : "play.fill","幻灯播放  ⇧ S",selected:s.slideShow) { s.toggleSlideShow() }
                     } else {
                         Glyph(s.playing ? "pause.fill" : "play.fill","播放 / 暂停  空格") { s.playing.toggle(); s.update() }
                         Glyph(s.muted ? "speaker.slash.fill" : "speaker.wave.2.fill","静音  M") { s.muted.toggle(); s.update() }
@@ -83,9 +83,9 @@ struct ReviewBar: View {
             }
             Glyph("chevron.right","下一个  →") { s.move(1) }.disabled(s.position+1 >= s.matches[s.active].count)
             Spacer(minLength:2)
-            markButton("保留","flag.fill","P",.pick,Palette.green)
-            markButton("清除","circle","U",.neutral,Palette.muted)
-            markButton("待删","xmark","X",.reject,Palette.red)
+            markButton("保留","flag.fill","A",.pick,Palette.green)
+            markButton("待删","xmark","S",.reject,Palette.red)
+            markButton("清除","circle","D",.neutral,Palette.muted)
             Rule(vertical:true).frame(height:18).padding(.horizontal,6)
             HStack(spacing:0) {
                 ForEach(1...5,id:\.self) { i in

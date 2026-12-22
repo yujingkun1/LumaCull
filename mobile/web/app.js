@@ -433,12 +433,12 @@
       button("importPreset", "导入预设文件", "option", "preset") +
       button("help", "选片与调色指南", "option", "ask") +
       (all.length ? button("empty", "清空本次列表", "option reject", "close") : "") +
-      hint("版本 1.3.0 · 本机处理，无需登录。文件仅在本次打开期间可用，预设和标记保存在本机。"));
+      hint("版本 1.5.1 · 本机处理，无需登录。文件仅在本次打开期间可用，预设和标记保存在本机。"));
   }
   function help() {
     sheet("选片与调色指南", "<h3>01　导入</h3>" +
       hint("同一目录里，同名且唯一的 JPG 或 HEIF 与 RAW 配成一组。优先展示 JPG 或 HEIF，单独的 RAW 尝试读取相机内嵌的预览图。格式支持取决于设备。") +
-      "<h3>02　浏览</h3>" + hint("左右滑动切换。向上保留，向下标待复核。再次点按同一星级或标记可取消。外接键盘支持 ← →、P、X、U 和 0 至 5。") +
+      "<h3>02　浏览</h3>" + hint("左右滑动切换。向上保留，向下标待复核。再次点按同一星级或标记可取消。外接键盘用 ← → 翻片，A 保留，S 待复核，D 清除标记，0 至 5 评星。") +
       "<h3>03　精选</h3>" + hint("照片筛选中可按日期和明暗、细节得分排序。选中多张照片，可统一调色和添加相框。视频支持浏览和标记。") +
       "<h3>04　导出</h3>" + hint("单张保存为 JPEG，批量打包成 ZIP。预设可通过 JSON 文件在拾光手机和电脑端之间传递。") +
       "<h3>05　把选片结果带回电脑</h3>" +
@@ -1119,8 +1119,9 @@
     if (!button || button.disabled) return;
     handle(button.dataset.act, button.dataset.val || "").catch(err => toast(err.message || "操作未完成，请重试"));
   });
+  const flagKeys = { a: "pick", s: "reject", d: "", p: "pick", x: "reject", u: "" };
   document.addEventListener("keydown", ev => {
-    if ($("sheet").open || ["INPUT", "SELECT", "TEXTAREA"].includes(ev.target.tagName)) return;
+    if (ev.isComposing || ev.target.isContentEditable || $("sheet").open || ["INPUT", "SELECT", "TEXTAREA"].includes(ev.target.tagName)) return;
     if (ev.key === "Escape") { window.lumaBack(); return; }
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "z" && !editor) {
       ev.preventDefault(); undo(); return;
@@ -1131,7 +1132,7 @@
     if (!viewer || editor || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const k = ev.key.toLowerCase();
     if (k === "arrowright" || k === "arrowleft") step(k === "arrowright" ? 1 : -1);
-    else if (k === "p" || k === "x" || k === "u") mark({ p: "pick", x: "reject", u: "" }[k]);
+    else if (!ev.repeat && !ev.shiftKey && Object.hasOwn(flagKeys, k)) mark(flagKeys[k]);
     else if (/^[0-5]$/.test(k)) rate(+k);
   });
   home(true);

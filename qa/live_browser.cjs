@@ -112,7 +112,22 @@ async function check(engine) {
     await tap("next");
     await find("#title").filter({ hasText: "DSC_2" }).waitFor();
     await mark("rate", 4);
-    await mark("mark", "reject");
+    async function flagKey(key, flag) {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === "POST" && r.url().includes("/mark/")),
+        page.keyboard.press(key),
+      ]);
+      assert.equal(response.status(), 200);
+      await ready();
+      await record(1, flag, 4);
+    }
+    await page.keyboard.press("Shift+s");
+    await page.keyboard.press("Control+a");
+    await flagKey("a", "pick");
+    await find("#title").filter({ hasText: "DSC_10" }).waitFor();
+    await page.keyboard.press("ArrowLeft");
+    await flagKey("d", "none");
+    await flagKey("s", "reject");
     await record(1, "reject", 4);
     await find("#title").filter({ hasText: "DSC_10" }).waitFor();
     await tap("back");

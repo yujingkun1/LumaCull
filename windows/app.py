@@ -42,6 +42,10 @@ import engine
 import vision
 
 NAME = "LumaCull · 拾光"
+FLAG_KEYS = {
+    Qt.Key.Key_A: 1, Qt.Key.Key_S: -1, Qt.Key.Key_D: 0,
+    Qt.Key.Key_P: 1, Qt.Key.Key_X: -1, Qt.Key.Key_U: 0, Qt.Key.Key_Delete: -1,
+}
 ICON = Path(__file__).with_name("LumaCull.ico")
 GOLD, MINT, CORAL = "#f5b563", "#85d9af", "#ff8882"
 PAGES = {"all": "全部素材", "pick": "已保留", "reject": "待删除", "neutral": "未标记",
@@ -1053,7 +1057,7 @@ class Window(QMainWindow):
         self.score_label = label(line, "", "gold")
         self.raw_button = button(line, "查看 RAW", self.load_photo, check=True)
         self.compare_button = button(line, "并排对比", self.compare, tip="固定当前照片，对比相邻照片   C", check=True)
-        self.slide_button = button(line, "幻灯播放", self.toggle_slides, tip="每 2.4 秒浏览下一张   S", check=True)
+        self.slide_button = button(line, "幻灯播放", self.toggle_slides, tip="每 2.4 秒浏览下一张   Shift + S", check=True)
         self.zoom_button = button(line, "100%", self.zoom_toggle, tip="原始尺寸 / 适应窗口   Z")
         button(line, "全屏", self.toggle_fullscreen, tip="F11")
         self.photos = QWidget()
@@ -1085,9 +1089,9 @@ class Window(QMainWindow):
         self.advance.setChecked(self.db.read("advance", True))
         self.advance.toggled.connect(lambda value: self.db.set("advance", value))
         actions.addWidget(self.advance)
-        button(actions, "保留  P", lambda: self.mark(1), "good")
-        button(actions, "待删  X", lambda: self.mark(-1), "bad")
-        button(actions, "清除  U", lambda: self.mark(0))
+        button(actions, "保留  A", lambda: self.mark(1), "good")
+        button(actions, "待删  S", lambda: self.mark(-1), "bad")
+        button(actions, "清除  D", lambda: self.mark(0))
         self.undo_button = button(actions, "撤销", self.undo_mark, tip="Ctrl + Z")
         _, status = row(outer, "panel", 6)
         self.status = label(status, "所有预览与分析均在本机完成", "sub", 1)
@@ -1576,7 +1580,7 @@ class Window(QMainWindow):
         self.rename_button.setVisible(self.page == "person" and bool(self.person))
         descriptions = {"pick": f"当前显示 {len(self.pos):,} / {keep:,} 项    ·    复制原片并保留 RAW 配对",
                         "top": "按 AI 评分排序，已跳过待删照片", "similar": f"{len(self.groups)} 组   ·   优选和已保留项受保护",
-                        "person": "本机聚类，可能有误认", "reject": "复核当前结果，按 U 可取消标记"}
+                        "person": "本机聚类，可能有误认", "reject": "复核当前结果，按 D 可清除标记"}
         msg = descriptions.get(self.page, "按本机分析结果筛选")
         if self.page in SMART and self.ai_running:
             msg = "分析中，结果将持续更新"
@@ -1772,7 +1776,11 @@ class Window(QMainWindow):
     def toggle_slides(self):
         if self.slides.isActive():
             self.stop_slides()
-        elif self.viewing and self.items[self.current].kind == "photo":
+        elif self.current in self.pos and self.visible["photo"]:
+            if self.items[self.current].kind != "photo":
+                self.select(self.visible["photo"][0])
+            if not self.viewing:
+                self.show_viewer()
             self.end_compare()
             self.slide_button.setChecked(True)
             self.slide_button.setText("暂停播放")
@@ -1852,7 +1860,7 @@ class Window(QMainWindow):
                 return
             self.undo = (self.undo + [past])[-80:]
             self.undo_button.setEnabled(True)
-        if (keys is None and flag is not None and self.advance.isChecked()
+        if (keys is None and flag in (-1, 1) and self.advance.isChecked()
                 and len(targets) == 1 and self.current == current):
             self.step(1)
 
@@ -2197,9 +2205,9 @@ class Window(QMainWindow):
         menu.addAction("预览", self.show_viewer)
         if item.kind == "photo":
             menu.addAction("调色   E", self.color_lab)
-        menu.addAction("保留   P", lambda: self.mark(1))
-        menu.addAction("标记待删   X", lambda: self.mark(-1))
-        menu.addAction("清除标记   U", lambda: self.mark(0))
+        menu.addAction("保留   A", lambda: self.mark(1))
+        menu.addAction("标记待删   S", lambda: self.mark(-1))
+        menu.addAction("清除标记   D", lambda: self.mark(0))
         ratings = menu.addMenu("设置星级")
         for score in range(6):
             ratings.addAction("★" * score or "清除星级", lambda _=False, s=score: self.mark(stars=s))
@@ -2449,13 +2457,13 @@ class Window(QMainWindow):
                 ("←   →", "在当前栏切换照片或视频"), ("Tab", "切换照片和视频栏"),
                 ("空格 / Enter", "网格与预览切换，视频空格播放或暂停"),
                 ("双击 / 滚轮", "原始尺寸 / 缩放，按住左键拖动"),
-                ("P / X / U", "保留 / 标记待删 / 清除标记"),
+                ("A / S / D", "保留 / 标记待删 / 清除标记"),
                 ("1 – 5 / 0", "星级 / 清除星级"), ("Ctrl + Z", "撤销标记或星级"), ("E", "打开照片调色面板"),
                 ("Shift / Ctrl + 单击", "连续选择 / 逐个选择"), ("Ctrl + A", "选择当前筛选结果"),
                 ("Ctrl + Shift + C", "复制 Lightroom 文件名列表"),
                 ("Ctrl + Shift + E", "预设出片 · 在调色窗口按 Ctrl + S 保存预设"),
                 ("Ctrl + Shift + P", "导出 A4 照片联系表"),
-                ("C / Z", "并排对比 / 原始尺寸"), ("S / M", "幻灯播放 / 视频静音"),
+                ("C / Z", "并排对比 / 原始尺寸"), ("Shift + S / M", "幻灯播放 / 视频静音"),
                 ("F 或 F11 / Esc", "切换全屏 / 返回网格")]
         for key, description in keys:
             _, line = row(box)
@@ -2520,8 +2528,13 @@ class Window(QMainWindow):
             self.compare()
         elif key == Qt.Key.Key_Z and not event.isAutoRepeat():
             self.zoom_toggle()
-        elif key == Qt.Key.Key_S and not event.isAutoRepeat():
-            self.toggle_slides()
+        elif key in FLAG_KEYS:
+            if event.isAutoRepeat():
+                return True
+            if key == Qt.Key.Key_S and modifiers & Qt.KeyboardModifier.ShiftModifier:
+                self.toggle_slides()
+            else:
+                self.mark(FLAG_KEYS[key])
         elif key == Qt.Key.Key_M and not event.isAutoRepeat():
             self.video.mute.click()
         elif key == Qt.Key.Key_E and not event.isAutoRepeat():
@@ -2539,8 +2552,6 @@ class Window(QMainWindow):
             self.space()
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.back() if self.viewing else self.show_viewer()
-        elif not event.isAutoRepeat() and key in (Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_P, Qt.Key.Key_U):
-            self.mark(1 if key == Qt.Key.Key_P else 0 if key == Qt.Key.Key_U else -1)
         elif Qt.Key.Key_0 <= key <= Qt.Key.Key_5:
             self.mark(stars=key - Qt.Key.Key_0)
         else:

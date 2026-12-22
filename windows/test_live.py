@@ -13,7 +13,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QEvent, QTimer, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
 
 import app
@@ -206,6 +207,48 @@ class DesktopTests(unittest.TestCase):
                 self.fail("Qt operation timed out")
             time.sleep(.006)
         self.qt.processEvents()
+
+    def press(self, letter, modifiers=Qt.KeyboardModifier.NoModifier, repeat=False):
+        key = getattr(Qt.Key, "Key_" + letter.upper())
+        event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers, letter, repeat, 1)
+        with patch.object(QApplication, "focusWidget", return_value=self.window):
+            return self.window.eventFilter(self.window, event)
+
+    def test_shortcut_advance_and_clear_without_touching_stars(self):
+        w = self.window
+        w.select(self.shot)
+        w.advance.setChecked(True)
+        w.mark(stars=5)
+        self.assertTrue(self.press("a"))
+        self.assertEqual(w.marks[self.shot.id], (1, 5))
+        second = w.current
+        self.assertNotEqual(second, self.shot.id)
+        for letter in "asdpxu":
+            self.press(letter, repeat=True)
+        self.assertEqual(w.marks.get(second, (0, 0)), (0, 0))
+        self.press("s")
+        self.assertEqual(w.marks[second], (-1, 0))
+        self.assertFalse(w.slides.isActive())
+        w.select(self.shot)
+        self.press("d")
+        self.assertEqual(w.current, self.shot.id)
+        self.assertEqual(w.marks[self.shot.id], (0, 5))
+
+    def test_slideshow_from_grid_and_legacy_keys(self):
+        w = self.window
+        w.select(self.shot)
+        w.advance.setChecked(False)
+        shift = Qt.KeyboardModifier.ShiftModifier
+        self.press("s", shift)
+        self.assertTrue(w.viewing and w.slides.isActive())
+        self.press("s", shift, repeat=True)
+        self.assertTrue(w.slides.isActive())
+        self.press("s", shift)
+        self.assertFalse(w.slides.isActive())
+        self.assertEqual(w.marks.get(self.shot.id, (0, 0)), (0, 0))
+        for letter, flag in zip("pxuasd", [1, -1, 0, 1, -1, 0]):
+            self.press(letter)
+            self.assertEqual(w.marks[self.shot.id][0], flag)
 
     def remote(self, session, path):
         future = self.pool.submit(edit, session, path)
